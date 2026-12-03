@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { PlayerQueue, TrackPlayer } from 'react-native-nitro-player';
 import type {
     PlayerConfig as NitroPlayerConfig,
@@ -70,6 +71,8 @@ type ExpectedCallback = {
 
 const ACTIVE_PLAYLIST_NAME = 'Beta Player Active Queue';
 const SUPPRESSION_TTL_MS = 2000;
+const ANDROID_SEEK_COMMAND_PREFIX = 'remote-seek:';
+const ANDROID_SEEK_SETTLE_MS = 50;
 
 function toNitroTrack(item: NativeMediaItem): TrackItem {
     const id = item.mediaId || item.id;
@@ -134,6 +137,7 @@ class NitroPlayerAdapter {
     private playbackServiceHandler: PlaybackServiceHandler | null = null;
     private readonly listeners = new Map<string, Set<EventListener>>();
     private readonly expectedCallbacks: ExpectedCallback[] = [];
+    private androidSeekTimer?: ReturnType<typeof setTimeout>;
     private mutationTail: Promise<void> = Promise.resolve();
     private callbackSuppressionDepth = 0;
     private readonly recentPlaybackErrors = new Map<string, number>();
@@ -195,6 +199,25 @@ class NitroPlayerAdapter {
             this.emit({ type: Event.TracksNeedUpdate, tracks, lookahead });
         });
         TrackPlayer.onNotificationButtonPress((buttonId, track) => {
+            if (Platform.OS === 'android' && buttonId.startsWith(ANDROID_SEEK_COMMAND_PREFIX)) {
+                const positionMs = buttonId.slice(ANDROID_SEEK_COMMAND_PREFIX.length);
+                const milliseconds = Number(positionMs);
+                if (!/^\d+$/.test(positionMs) || !Number.isSafeInteger(milliseconds)) return;
+                const mediaId = track?.id;
+                if (!mediaId || mediaId !== this.queueItems[this.activeIndex]?.mediaId) return;
+                clearTimeout(this.androidSeekTimer);
+                this.androidSeekTimer = setTimeout(() => {
+                    this.androidSeekTimer = undefined;
+                    if (mediaId !== this.queueItems[this.activeIndex]?.mediaId) return;
+                    this.emit({
+                        type: Event.RemoteSeek,
+                        position: milliseconds / 1000,
+                        nativeCommand: true,
+                        inferred: false,
+                    });
+                }, ANDROID_SEEK_SETTLE_MS);
+                return;
+            }
             const buttonEvents: Record<string, EventValue> = {
                 'remote-play': Event.RemotePlay,
                 'remote-pause': Event.RemotePause,
@@ -524,6 +547,7 @@ class NitroPlayerAdapter {
         const nextPosition = this.nonNegative(position);
         this.position = nextPosition;
         this.duration = this.nonNegative(totalDuration);
+        if (Platform.OS === 'android') return;
         const suppressed = this.consumeExpectedCallback('seek', nextPosition);
         if (!suppressed && !this.isSuppressingNativeCommands()) {
             this.emit({
@@ -592,6 +616,7 @@ class NitroPlayerAdapter {
     }
 
     private markExpectedCallback(kind: ExpectedCallback['kind'], value: string | number) {
+        if (kind === 'seek' && Platform.OS === 'android') return;
         this.expectedCallbacks.push({ kind, value, expiresAt: Date.now() + SUPPRESSION_TTL_MS });
     }
 

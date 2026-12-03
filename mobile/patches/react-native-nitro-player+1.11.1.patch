@@ -18,7 +18,7 @@ diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/ma
  import com.margelo.nitro.nitroplayer.playlist.PlaylistManager
  
  /**
-@@ -126,20 +127,28 @@
+@@ -126,20 +127,54 @@
          // Route the remote controls through the same logical skips JS uses.
          sessionPlayer =
              object : ForwardingPlayer(player) {
@@ -28,6 +28,32 @@ diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/ma
 +                    core.startJsRuntimeIfNeeded()
 +                    core.notifyNotificationButtonPress(buttonId, track, NotificationButtonEvent(null, null, null))
 +                    return true
++                }
++
++                private fun dispatchRemoteSeek(positionMs: Long): Boolean {
++                    if (positionMs < 0) return false
++                    val durationMs = duration
++                    val targetMs = if (durationMs >= 0) positionMs.coerceAtMost(durationMs) else positionMs
++                    return dispatchRemoteButton("remote-seek:$targetMs")
++                }
++
++                override fun seekTo(positionMs: Long) {
++                    if (!dispatchRemoteSeek(positionMs)) super.seekTo(positionMs)
++                }
++
++                override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
++                    if (mediaItemIndex == currentMediaItemIndex && dispatchRemoteSeek(positionMs)) return
++                    super.seekTo(mediaItemIndex, positionMs)
++                }
++
++                override fun seekBack() {
++                    val targetMs = (currentPosition - seekBackIncrement).coerceAtLeast(0)
++                    if (!dispatchRemoteSeek(targetMs)) super.seekBack()
++                }
++
++                override fun seekForward() {
++                    val targetMs = currentPosition + seekForwardIncrement
++                    if (!dispatchRemoteSeek(targetMs)) super.seekForward()
 +                }
 +
                  override fun seekToPrevious() {
@@ -51,7 +77,7 @@ diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/ma
                  }
  
                  // A controller's pick would otherwise load every track at once, bypassing the window and lazy URLs
-@@ -164,7 +173,13 @@
+@@ -164,7 +199,13 @@
                  }
  
                  override fun play() {
@@ -65,7 +91,7 @@ diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/ma
                  }
  
                  // Transcoded streams lack a length header, so ExoPlayer reads them as live: no bar or position in the car
-@@ -268,25 +283,8 @@
+@@ -268,25 +309,8 @@
      }
  
      override fun onTaskRemoved(rootIntent: Intent?) {

@@ -191,6 +191,7 @@ describe('NitroPlayerAdapter', () => {
     });
 
     it('infers external play, pause, stop, and seek only when callbacks are unsuppressed', async () => {
+        jest.replaceProperty(require('react-native').Platform, 'OS', 'ios');
         await adapter.setMediaItems([createItem('queue-a')], 0);
         const serviceEvents: Array<Record<string, unknown>> = [];
         adapter.registerPlaybackService((nativeEvent) => { serviceEvents.push(nativeEvent); });
@@ -210,6 +211,48 @@ describe('NitroPlayerAdapter', () => {
         ]));
         expect(serviceEvents.filter((nativeEvent) => nativeEvent.nativeCommand === true)).toHaveLength(4);
         jest.restoreAllMocks();
+    });
+
+    it('dispatches one Android media seek and keeps mirror seek callbacks out of the command path', async () => {
+        jest.replaceProperty(require('react-native').Platform, 'OS', 'android');
+        const seek = jest.fn();
+        jest.doMock('../../store', () => ({ useStore: { getState: () => ({ seek }) } }));
+        const { PlaybackService } = require('../../services/TrackPlayerService') as typeof import('../../services/TrackPlayerService');
+
+        try {
+            await adapter.setMediaItems([createItem('queue-a')], 0);
+            jest.useFakeTimers();
+            adapter.registerPlaybackService(PlaybackService);
+            const track = createNitroTrack('queue-a');
+
+            playerMock.__emitNotificationButtonPress('remote-seek:39000', track, {});
+            playerMock.__emitNotificationButtonPress('remote-seek:42450', track, {});
+            jest.advanceTimersByTime(5);
+            playerMock.__emitNotificationButtonPress('remote-seek:42450', track, {});
+            expect(seek).not.toHaveBeenCalled();
+            jest.advanceTimersByTime(50);
+            expect(seek).toHaveBeenCalledTimes(1);
+            expect(seek).toHaveBeenCalledWith(42.45);
+            expect(playerMock.TrackPlayer.seek).not.toHaveBeenCalled();
+
+            await adapter.seekTo(42.45);
+            playerMock.__emitSeek(39, 90);
+            playerMock.__emitSeek(42.45, 90);
+            playerMock.__emitNotificationButtonPress('remote-seek:', track, {});
+            jest.advanceTimersByTime(50);
+            expect(seek).toHaveBeenCalledTimes(1);
+            expect(playerMock.TrackPlayer.seek).toHaveBeenCalledTimes(1);
+            expect(adapter.getProgress()).toMatchObject({ position: 42.45, duration: 90 });
+
+            playerMock.__emitNotificationButtonPress('remote-seek:45000', track, {});
+            jest.advanceTimersByTime(50);
+            playerMock.__emitNotificationButtonPress('remote-seek:45000', track, {});
+            jest.advanceTimersByTime(50);
+            expect(seek.mock.calls).toEqual([[42.45], [45], [45]]);
+        } finally {
+            jest.useRealTimers();
+            jest.dontMock('../../store');
+        }
     });
 
     it('clears a missed programmatic play expectation after a native source error', async () => {
