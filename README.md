@@ -21,7 +21,7 @@ Share it on:
 [![Share on LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player)
 [![Share on Tumblr](https://img.shields.io/badge/Tumblr-36465D?style=for-the-badge&logo=tumblr&logoColor=white)](https://www.tumblr.com/widgets/share/tool?canonicalUrl=https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player&title=Check%20out%20Beta%20Player%20on%20GitHub%20-%20Unofficial%20Bandcamp%20desktop%20and%20mobile%20player!)
 [![Share on Bluesky](https://img.shields.io/badge/Bluesky-0285FF?style=for-the-badge&logo=bluesky&logoColor=white)](https://bsky.app/intent/compose?text=Check%20out%20Beta%20Player%20on%20GitHub%20-%20Unofficial%20Bandcamp%20desktop%20and%20mobile%20player!%20https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player)
-[![Share on Mastodon](https://img.shields.io/badge/Mastodon-6364FF?style=for-the-badge&logo=mastodon&logoColor=white)](https://mastodonshare.com/?text=Check%20out%20Beta%20Player%20on%20GitHub%20-%20Unofficial%20Bandcamp%20desktop%20and%20mobile%20player!&url=https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player)
+[![Share on Mastodon](https://img.shields.io/badge/Mastodon-6364FF?style=for-nithe-badge&logo=mastodon&logoColor=white)](https://mastodonshare.com/?text=Check%20out%20Beta%20Player%20on%20GitHub%20-%20Unofficial%20Bandcamp%20desktop%20and%20mobile%20player!&url=https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player)
 [![Share on Hacker News](https://img.shields.io/badge/Hacker%20News-FF6600?style=for-the-badge&logo=y-combinator&logoColor=white)](https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player&t=Check%20out%20Beta%20Player%20on%20GitHub%20-%20Unofficial%20Bandcamp%20desktop%20and%20mobile%20player!)
 [![Share via Email](https://img.shields.io/badge/Email-D14836?style=for-the-badge&logo=gmail&logoColor=white)](mailto:?subject=Check%20out%20Beta%20Player%20on%20GitHub&body=Check%20out%20Beta%20Player%20on%20GitHub%20-%20Unofficial%20Bandcamp%20desktop%20and%20mobile%20player!%20https%3A%2F%2Fgithub.com%2Feremef%2Fbandcamp-player)
 
@@ -405,7 +405,7 @@ Since the application only allows users to stream and cache music they have alre
 
 This application is an unofficial project intended for personal use only. It is not affiliated with, authorized, maintained, sponsored, or endorsed by Bandcamp Ventures LLC. Users are responsible for complying with Bandcamp's Terms of Service and all applicable local and international laws regarding digital content and copyright.
 
-This project is licensed under the MIT License. The mobile app uses the MIT-licensed [`react-native-nitro-player`](https://github.com/riteshshukla04/react-native-nitro-player) package. See [mobile playback documentation](docs/MOBILE_NITRO_PLAYBACK.md) for its native setup and [third-party licenses](THIRD-PARTY-LICENSES.md) for dependency notices.
+This project is licensed under the MIT License. The mobile app uses now the MIT-licensed [`react-native-nitro-player`](https://github.com/riteshshukla04/react-native-nitro-player) package. See [mobile playback documentation](docs/MOBILE_NITRO_PLAYBACK.md) for its native setup.
 
 ## [Third-party licenses](THIRD-PARTY-LICENSES.md)
 
