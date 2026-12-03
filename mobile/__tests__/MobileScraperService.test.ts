@@ -105,14 +105,51 @@ describe('MobileScraperService', () => {
 
             (global.fetch as jest.Mock)
                 .mockResolvedValueOnce({ text: jest.fn().mockResolvedValue(mockHtml) }) // Profile page
+                .mockResolvedValueOnce({ json: async () => ({ items: [
+                    { item_id: 1, item_type: 'album', item_title: 'Duplicate', token: 'tok1' },
+                    { item_id: 2, item_type: 'album', item_title: 'Vol.II', token: 'tok2' },
+                ] }) })
                 .mockResolvedValueOnce({ json: jest.fn().mockResolvedValue({ items: [] }) }); // No more items
 
             const result = await mobileScraperService.fetchCollection(true); // force network
 
             expect(global.fetch).toHaveBeenCalledWith('http://profile', expect.any(Object));
-            expect(result.items.length).toBe(1);
+            expect(result.items.map(item => item.id)).toEqual(['1', '2']);
+            expect(global.fetch).toHaveBeenLastCalledWith('mock_collection', expect.objectContaining({
+                body: expect.stringContaining('"older_than_token":"tok2"'),
+            }));
             expect(result.items[0].album?.artist).toBe('Artist');
             expect(result.items[0].album?.title).toBe('Title'); // Cleaned suffix
+        });
+
+        it.each([false, true])('paginates the API fallback and preserves the cache on failure (%s)', async (pageFails) => {
+            (mobileAuthService.checkSession as jest.Mock).mockResolvedValue({
+                isAuthenticated: true, user: { id: '123', profileUrl: 'http://profile' },
+            });
+            (mobileAuthService.getCookies as jest.Mock).mockResolvedValue('cookie');
+            (global.fetch as jest.Mock)
+                .mockResolvedValueOnce({ text: async () => '<html></html>' })
+                .mockResolvedValueOnce({ json: async () => ({ items: [
+                    { item_id: 1, item_type: 'album', item_title: 'First album', token: 'tok1' },
+                ] }) })
+                .mockResolvedValueOnce(pageFails ? { status: 503 } : { json: async () => ({ items: [
+                    { item_id: 2, item_type: 'album', item_title: 'Vol.II', token: 'tok2' },
+                ] }) });
+
+            const refresh = mobileScraperService.fetchCollection(true);
+            if (pageFails) {
+                await expect(refresh).rejects.toThrow('Failed to fetch the next collection page');
+                expect(mobileDatabase.saveCollectionCache).not.toHaveBeenCalled();
+                expect(mobileDatabase.saveCollectionGranular).not.toHaveBeenCalled();
+            } else {
+                await expect(refresh).resolves.toMatchObject({ totalCount: 2 });
+                expect(mobileDatabase.saveCollectionGranular).toHaveBeenCalledWith(
+                    '123', expect.arrayContaining([expect.objectContaining({ id: '2' })]), undefined,
+                );
+            }
+            expect(global.fetch).toHaveBeenLastCalledWith('mock_collection', expect.objectContaining({
+                body: expect.stringContaining('"older_than_token":"tok1"'),
+            }));
         });
 
         it('should fallback to DOM parsing if script fails', async () => {
@@ -135,6 +172,7 @@ describe('MobileScraperService', () => {
 
             (global.fetch as jest.Mock)
                 .mockResolvedValueOnce({ text: jest.fn().mockResolvedValue(mockHtml) })
+                .mockResolvedValueOnce({ json: async () => ({ items: [] }) })
                 .mockResolvedValueOnce({ json: jest.fn().mockResolvedValue({ items: [] }) });
 
             const result = await mobileScraperService.fetchCollection(true);

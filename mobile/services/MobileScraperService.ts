@@ -297,15 +297,16 @@ export class MobileScraperService {
                 const pageFanId = this.extractFanId(html);
                 const activeFanId = pageFanId ? String(pageFanId) : userId;
 
+                const initialBatch = await this.fetchMoreCollectionItems(activeFanId, undefined, cookies);
+                for (const item of initialBatch) {
+                    if (!items.some(existing => existing.id === item.id)) {
+                        items.push(item);
+                    }
+                }
+
                 let hasMore = items.length > 0;
                 let batchCount = 0;
-                let lastToken = items.length > 0 ? items[items.length - 1].token : undefined;
-
-                if (items.length === 0) {
-                    const initialBatch = await this.fetchMoreCollectionItems(activeFanId, undefined, cookies);
-                    items.push(...initialBatch);
-                    if (items.length > 0) lastToken = items[items.length - 1].token;
-                }
+                let lastToken = initialBatch[initialBatch.length - 1]?.token ?? items[items.length - 1]?.token;
 
                 onProgress?.(`Loading collection...`);
 
@@ -327,9 +328,8 @@ export class MobileScraperService {
                             }
                         }
                         batchCount++;
-                    } catch (e) {
-                        console.warn('[MobileScraper] Batch fetch error:', e);
-                        break;
+                    } catch (error) {
+                        throw new Error('Failed to fetch the next collection page', { cause: error });
                     }
                 }
 
@@ -462,12 +462,16 @@ export class MobileScraperService {
             body: JSON.stringify(requestBody)
         });
 
+        if (response.status >= 400) {
+            throw new Error(`Bandcamp ${source} request failed: HTTP ${response.status}`);
+        }
         const data = await response.json();
-        if (data.items) {
-            for (const item of data.items) {
-                const parsed = this.parseCollectionItem(item, source);
-                if (parsed) items.push(parsed);
-            }
+        if (!Array.isArray(data?.items)) {
+            throw new Error(`Invalid Bandcamp ${source} response: missing items array`);
+        }
+        for (const item of data.items) {
+            const parsed = this.parseCollectionItem(item, source);
+            if (parsed) items.push(parsed);
         }
 
         // slight delay
