@@ -3,50 +3,41 @@ import { webSocketService } from '../services/WebSocketService';
 import { DiscoveryService } from '../services/discovery.service';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, waitFor } from '@testing-library/react-native';
-import TrackPlayer from '@rntp/player';
+import { nativePlayerAdapter as TrackPlayer, PlaybackState } from '../services/NitroPlayerAdapter';
 import { addTrack } from '../services/player';
 
-// Mock TrackPlayer
-jest.mock('@rntp/player', () => ({
-    setupPlayer: jest.fn().mockResolvedValue(undefined),
-    updateOptions: jest.fn().mockResolvedValue(undefined),
-    add: jest.fn().mockResolvedValue(undefined),
-    play: jest.fn().mockResolvedValue(undefined),
-    pause: jest.fn().mockResolvedValue(undefined),
-    stop: jest.fn().mockResolvedValue(undefined),
-    clear: jest.fn().mockResolvedValue(undefined),
-    reset: jest.fn().mockResolvedValue(undefined),
-    seekTo: jest.fn().mockResolvedValue(undefined),
-    setVolume: jest.fn().mockResolvedValue(undefined),
-    setMediaItems: jest.fn().mockResolvedValue(undefined),
-    isPlaying: jest.fn().mockReturnValue(false),
-    setMediaItem: jest.fn().mockResolvedValue(undefined),
-    getProgress: jest.fn().mockReturnValue({ position: 0, duration: 0 }),
-    getPlaybackState: jest.fn().mockReturnValue('ready'),
-    addEventListener: jest.fn(),
-    State: {
-        None: 'none',
-        Ready: 'ready',
-        Playing: 'playing',
-        Paused: 'paused',
-        Stopped: 'stopped',
-        Buffering: 'buffering',
-        Connecting: 'connecting',
+// Mock Nitro adapter
+jest.mock('../services/NitroPlayerAdapter', () => ({
+    __esModule: true,
+    nativePlayerAdapter: {
+        setupPlayer: jest.fn().mockResolvedValue(true),
+        play: jest.fn().mockResolvedValue(undefined),
+        pause: jest.fn().mockResolvedValue(undefined),
+        stop: jest.fn().mockResolvedValue(undefined),
+        clear: jest.fn().mockResolvedValue(undefined),
+        destroy: jest.fn().mockResolvedValue(undefined),
+        seekTo: jest.fn().mockResolvedValue(undefined),
+        setVolume: jest.fn().mockResolvedValue(undefined),
+        setMediaItems: jest.fn().mockResolvedValue(undefined),
+        setRepeatMode: jest.fn().mockResolvedValue(undefined),
+        isPlaying: jest.fn().mockReturnValue(false),
+        getProgress: jest.fn().mockReturnValue({ position: 0, duration: 0, buffered: 0 }),
+        getPlaybackState: jest.fn().mockReturnValue('ready'),
+        getQueue: jest.fn().mockReturnValue([]),
+        getActiveMediaItemIndex: jest.fn().mockReturnValue(-1),
     },
     PlaybackState: {
         Idle: 'idle',
         Ready: 'ready',
         Buffering: 'buffering',
+        Playing: 'playing',
+        Paused: 'paused',
+        Stopped: 'stopped',
         Ended: 'ended',
         Error: 'error',
+        None: 'none',
     },
-    Capability: {},
-    Event: {},
-    RepeatMode: {},
-    AppKilledPlaybackBehavior: {},
 }));
-
-
 // Mock WebSocketService
 const socketListeners: Record<string, (...args: any[]) => void> = {};
 
@@ -1100,6 +1091,47 @@ describe('Mobile useStore', () => {
             await act(async () => {
                 await callback({ currentTime: 11 });
             });
+            expect(TrackPlayer.seekTo).not.toHaveBeenCalled();
+        });
+
+        it('updates desktop progress during a mirror seek and applies the latest confirmed seek once', async () => {
+            const callback = socketListeners['time-update'];
+            useStore.setState({ currentTime: 10, hostIp: 'test-desktop' });
+            (TrackPlayer.getProgress as jest.Mock).mockReturnValue({ position: 10 });
+            let finishSeek!: () => void;
+            (TrackPlayer.seekTo as jest.Mock).mockImplementationOnce(() => new Promise<void>(resolve => {
+                finishSeek = resolve;
+            }));
+
+            const firstUpdate = callback({ currentTime: 20 });
+            await callback({ currentTime: 20.25 });
+            expect(useStore.getState().currentTime).toBe(20.25);
+            expect(TrackPlayer.seekTo).toHaveBeenCalledTimes(1);
+
+            useStore.getState().seek(19.5);
+            await callback({ currentTime: 19.5 });
+            useStore.getState().seek(19);
+            await callback({ currentTime: 19 });
+            expect(useStore.getState().currentTime).toBe(19);
+            expect(TrackPlayer.seekTo).toHaveBeenCalledTimes(1);
+
+            finishSeek();
+            await firstUpdate;
+            expect((TrackPlayer.seekTo as jest.Mock).mock.calls).toEqual([[20], [19]]);
+
+            await callback({ currentTime: 19.25 });
+            expect(useStore.getState().currentTime).toBe(19.25);
+            expect(TrackPlayer.seekTo).toHaveBeenCalledTimes(2);
+        });
+
+        it('keeps desktop progress moving while Android media playback buffers', async () => {
+            const callback = socketListeners['time-update'];
+            useStore.setState({ currentTime: 20, hostIp: 'buffering-desktop' });
+            (TrackPlayer.getPlaybackState as jest.Mock).mockReturnValueOnce(PlaybackState.Buffering);
+
+            await callback({ currentTime: 20.25 });
+
+            expect(useStore.getState().currentTime).toBe(20.25);
             expect(TrackPlayer.seekTo).not.toHaveBeenCalled();
         });
 

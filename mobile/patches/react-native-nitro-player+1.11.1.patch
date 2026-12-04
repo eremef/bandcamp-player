@@ -1,0 +1,185 @@
+diff --git a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt
+--- a/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt
++++ b/node_modules/react-native-nitro-player/android/src/main/java/com/margelo/nitro/nitroplayer/media/PlaybackService.kt
+@@ -17,13 +17,14 @@
+ import androidx.media3.session.DefaultMediaNotificationProvider
+ import androidx.media3.session.MediaSession
+ import androidx.media3.session.MediaSessionService
++import com.margelo.nitro.nitroplayer.NotificationButtonEvent
+ import com.margelo.nitro.nitroplayer.core.NitroPlayerLogger
++import com.margelo.nitro.nitroplayer.core.getCurrentTrack
++import com.margelo.nitro.nitroplayer.core.notifyNotificationButtonPress
+ import com.margelo.nitro.nitroplayer.core.checkUpcomingTracksForUrls
+ import com.margelo.nitro.nitroplayer.core.TrackPlayerCore
+ import com.margelo.nitro.nitroplayer.core.playFromMediaId
+ import com.margelo.nitro.nitroplayer.core.playOnQueue
+-import com.margelo.nitro.nitroplayer.core.skipToNextOnQueue
+-import com.margelo.nitro.nitroplayer.core.skipToPreviousOnQueue
+ import com.margelo.nitro.nitroplayer.playlist.PlaylistManager
+ 
+ /**
+@@ -126,20 +127,54 @@
+         // Route the remote controls through the same logical skips JS uses.
+         sessionPlayer =
+             object : ForwardingPlayer(player) {
++                private fun dispatchRemoteButton(buttonId: String): Boolean {
++                    val core = trackPlayerCore ?: return false
++                    val track = core.getCurrentTrack() ?: return false
++                    core.startJsRuntimeIfNeeded()
++                    core.notifyNotificationButtonPress(buttonId, track, NotificationButtonEvent(null, null, null))
++                    return true
++                }
++
++                private fun dispatchRemoteSeek(positionMs: Long): Boolean {
++                    if (positionMs < 0) return false
++                    val durationMs = duration
++                    val targetMs = if (durationMs >= 0) positionMs.coerceAtMost(durationMs) else positionMs
++                    return dispatchRemoteButton("remote-seek:$targetMs")
++                }
++
++                override fun seekTo(positionMs: Long) {
++                    if (!dispatchRemoteSeek(positionMs)) super.seekTo(positionMs)
++                }
++
++                override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
++                    if (mediaItemIndex == currentMediaItemIndex && dispatchRemoteSeek(positionMs)) return
++                    super.seekTo(mediaItemIndex, positionMs)
++                }
++
++                override fun seekBack() {
++                    val targetMs = (currentPosition - seekBackIncrement).coerceAtLeast(0)
++                    if (!dispatchRemoteSeek(targetMs)) super.seekBack()
++                }
++
++                override fun seekForward() {
++                    val targetMs = currentPosition + seekForwardIncrement
++                    if (!dispatchRemoteSeek(targetMs)) super.seekForward()
++                }
++
+                 override fun seekToPrevious() {
+-                    trackPlayerCore?.skipToPreviousOnQueue() ?: super.seekToPrevious()
++                    if (!dispatchRemoteButton("remote-previous")) super.seekToPrevious()
+                 }
+ 
+                 override fun seekToPreviousMediaItem() {
+-                    trackPlayerCore?.skipToPreviousOnQueue() ?: super.seekToPreviousMediaItem()
++                    if (!dispatchRemoteButton("remote-previous")) super.seekToPreviousMediaItem()
+                 }
+ 
+                 override fun seekToNext() {
+-                    trackPlayerCore?.skipToNextOnQueue() ?: super.seekToNext()
++                    if (!dispatchRemoteButton("remote-next")) super.seekToNext()
+                 }
+ 
+                 override fun seekToNextMediaItem() {
+-                    trackPlayerCore?.skipToNextOnQueue() ?: super.seekToNextMediaItem()
++                    if (!dispatchRemoteButton("remote-next")) super.seekToNextMediaItem()
+                 }
+ 
+                 // A controller's pick would otherwise load every track at once, bypassing the window and lazy URLs
+@@ -164,7 +199,13 @@
+                 }
+ 
+                 override fun play() {
++                    if (dispatchRemoteButton("remote-play")) return
+                     trackPlayerCore?.let { core -> core.enqueue { core.playOnQueue() } } ?: super.play()
++                }
++
++                override fun pause() {
++                    if (dispatchRemoteButton("remote-pause")) return
++                    super.pause()
+                 }
+ 
+                 // Transcoded streams lack a length header, so ExoPlayer reads them as live: no bar or position in the car
+@@ -268,25 +309,8 @@
+     }
+ 
+     override fun onTaskRemoved(rootIntent: Intent?) {
+-        val session = mediaSession
+-        // Not while casting or in the car: swiping the phone app away shouldn't stop the TV or the car
+-        val stopOnTaskRemoved =
+-            prefs(this).getBoolean(KEY_STOP_ON_TASK_REMOVED, false) &&
+-                session?.player === sessionPlayer &&
+-                !NitroPlayerMediaBrowserService.isAndroidAutoConnected
+-        if (stopOnTaskRemoved) {
+-            NitroPlayerLogger.log("PlaybackService") { "task removed: pausing playback (androidStopOnTaskRemoved)" }
+-            // Not pauseAllPlayersAndStopSelf(): it turns off Media3's paused-foreground grace for good.
+-            // The JS side stays bound, so the service isn't destroyed and Media3 would keep the paused
+-            // notification; removing the session drops it. readdSessionListener adds it back on play.
+-            session?.player?.pause()
+-            session?.takeIf { isSessionAdded(it) }?.let { removeSession(it) }
+-            stopSelf()
+-            return
+-        }
+-        if (session == null || !session.player.playWhenReady) {
+-            stopSelf()
+-        }
++        mediaSession?.player?.pause()
++        stopSelf()
+         super.onTaskRemoved(rootIntent)
+     }
+ 
+diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
+--- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
++++ b/node_modules/react-native-nitro-player/ios/core/TrackPlayerCore.swift
+@@ -187,7 +187,7 @@
+     do {
+       // Category only — setActive(true) is deferred to first play so merely
+       // loading the module doesn't silence other apps' audio.
+-      try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
++      try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+     } catch {
+       NitroPlayerLogger.log("TrackPlayerCore", "❌ Failed to setup audio session - \(error)")
+     }
+diff --git a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
+--- a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
++++ b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
+@@ -380,6 +380,7 @@
+ 
+     commandCenter.playCommand.removeTarget(nil)
+     commandCenter.pauseCommand.removeTarget(nil)
++    commandCenter.stopCommand.removeTarget(nil)
+     commandCenter.togglePlayPauseCommand.removeTarget(nil)
+     commandCenter.nextTrackCommand.removeTarget(nil)
+     commandCenter.previousTrackCommand.removeTarget(nil)
+@@ -416,6 +417,20 @@
+       return .success
+     }
+ 
++    commandCenter.stopCommand.isEnabled = true
++    commandCenter.stopCommand.addTarget { [weak self] _ in
++      guard let core = self?.trackPlayerCore else { return .commandFailed }
++      Task {
++        await core.withPlayerQueueNoThrow {
++          guard let track = core.getCurrentTrack() else { return }
++          core.notifyNotificationButtonPress(
++            "remote-stop", track,
++            NotificationButtonEvent(isActive: nil, rating: nil, repeatMode: nil))
++        }
++      }
++      return .success
++    }
++
+     // Toggle play/pause
+     commandCenter.togglePlayPauseCommand.isEnabled = true
+     commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
+@@ -607,8 +622,9 @@
+     // A forward interval skip works on the last track too
+     commandCenter.nextTrackCommand.isEnabled = hasCurrentTrack && (canGoForward || showSkips)
+     commandCenter.previousTrackCommand.isEnabled = hasCurrentTrack && canGoBack
+-    commandCenter.skipForwardCommand.isEnabled = hasCurrentTrack && showSkips
+-    commandCenter.skipBackwardCommand.isEnabled = hasCurrentTrack && showSkips
++    commandCenter.stopCommand.isEnabled = hasCurrentTrack
++    commandCenter.skipForwardCommand.isEnabled = hasCurrentTrack
++    commandCenter.skipBackwardCommand.isEnabled = hasCurrentTrack
+     commandCenter.changePlaybackRateCommand.isEnabled = hasCurrentTrack
+     commandCenter.changePlaybackPositionCommand.isEnabled = hasCurrentTrack && hasDuration
+ 
+@@ -633,6 +649,7 @@
+ 
+   private func disableAllCommands() {
+     let commandCenter = MPRemoteCommandCenter.shared()
++    commandCenter.stopCommand.isEnabled = false
+     commandCenter.nextTrackCommand.isEnabled = false
+     commandCenter.previousTrackCommand.isEnabled = false
+     commandCenter.skipForwardCommand.isEnabled = false

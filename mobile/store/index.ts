@@ -385,7 +385,7 @@ function serializeDesktopQueueTransfer(queue: Queue): SerializedDesktopQueueTran
 import { DiscoveryService } from '../services/discovery.service';
 import { AppState as RNAppState, ToastAndroid } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import TrackPlayer, { PlaybackState } from '@rntp/player';
+import { nativePlayerAdapter as TrackPlayer, PlaybackState } from '../services/NitroPlayerAdapter';
 import { addTrack } from '../services/player';
 // import { mobilePlayerService } from '../services/MobilePlayerService';
 
@@ -1052,11 +1052,11 @@ export const useStore = create<AppState>((set, get) => ({
         // - remote→standalone: clear remote track to prevent progress bleed
         const { mobilePlayerService } = require('../services/MobilePlayerService');
         mobilePlayerService.prepareForModeChange();
-        TrackPlayer.pause();
-        TrackPlayer.clear();
+        await TrackPlayer.pause();
+        await TrackPlayer.clear();
 
         if (mode === 'remote') {
-            TrackPlayer.setVolume(0);
+            await TrackPlayer.setVolume(0);
         }
 
         // ── STEP 3: Atomic state transition ──
@@ -1338,6 +1338,11 @@ export const useStore = create<AppState>((set, get) => ({
     },
     seek: (time) => {
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
+            const { currentTrack, queue, duration, hostIp } = get();
+            if (!Number.isFinite(time)) return;
+            const position = Math.max(0, duration > 0 ? Math.min(time, duration) : time);
+            const mediaId = queue.items[queue.currentIndex]?.id ?? currentTrack?.id;
+            pendingRemoteSeek = { position, mediaId, hostIp, expiresAt: Date.now() + 2000 };
             webSocketService.send('seek', time);
         } else {
             const { mobilePlayerService } = require('../services/MobilePlayerService');
@@ -2819,8 +2824,8 @@ export const useStore = create<AppState>((set, get) => ({
                     queueHandoffSignature(get().queue) !== queueHandoffSignature(rollbackState.queue)) return;
                 if (rollbackState.isPlaying && ready) {
                     const latestSettings = get();
-                    TrackPlayer.setRepeatMode(latestSettings.repeatMode as any);
-                    TrackPlayer.setVolume(latestSettings.volume);
+                    await TrackPlayer.setRepeatMode(latestSettings.repeatMode as any);
+                    await TrackPlayer.setVolume(latestSettings.volume);
                     await TrackPlayer.play();
                     set({ isPlaying: true, userIntendedPause: false });
                 } else {
@@ -3376,6 +3381,40 @@ export const useStore = create<AppState>((set, get) => ({
 
 // Initialize Listeners
 let isRemoteTrackLoading = false;
+type RemoteSeekTarget = { position: number; mediaId?: string; hostIp: string };
+let pendingRemoteSeek: (RemoteSeekTarget & { expiresAt: number }) | undefined;
+let isRemoteMirrorSeeking = false;
+let queuedRemoteMirrorSeek: RemoteSeekTarget | undefined;
+let lastRemoteMirrorSeek: (RemoteSeekTarget & { startedAt: number }) | undefined;
+const REMOTE_MIRROR_SEEK_INTERVAL_MS = 2000;
+
+async function syncRemoteMirrorPosition(target: RemoteSeekTarget): Promise<void> {
+    if (isRemoteMirrorSeeking) {
+        queuedRemoteMirrorSeek = target;
+        return;
+    }
+
+    isRemoteMirrorSeeking = true;
+    try {
+        let next: RemoteSeekTarget | undefined = target;
+        while (next) {
+            const current = useStore.getState();
+            const mediaId = current.queue.items[current.queue.currentIndex]?.id ?? current.currentTrack?.id;
+            if (current.mode !== 'remote' || !current.storeInitialized || current.hostIp !== next.hostIp ||
+                mediaId !== next.mediaId || isRemoteTrackLoading) break;
+            lastRemoteMirrorSeek = { ...next, startedAt: Date.now() };
+            try {
+                await TrackPlayer.seekTo(next.position);
+            } catch (error) {
+                console.warn('[RemoteMode] Failed to seek mirrored playback:', error);
+            }
+            next = queuedRemoteMirrorSeek;
+            queuedRemoteMirrorSeek = undefined;
+        }
+    } finally {
+        isRemoteMirrorSeeking = false;
+    }
+}
 
 async function reconcilePendingExportOutcome(): Promise<void> {
     const pending = pendingExportOutcome;
@@ -3628,6 +3667,12 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
             } finally {
                 isRemoteTrackLoading = false;
             }
+            const { currentTrack, currentTime, hostIp, mode, queue } = useStore.getState();
+            if (mode === 'remote' && currentTrack?.id === payload.currentTrack?.id &&
+                Math.abs(TrackPlayer.getProgress().position - currentTime) > 2) {
+                const mediaId = queue.items[queue.currentIndex]?.id ?? currentTrack?.id;
+                await syncRemoteMirrorPosition({ position: currentTime, mediaId, hostIp });
+            }
         }
 
         const { isPlaying } = useStore.getState();
@@ -3639,10 +3684,14 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
             if (isDead && isBackground) {
                 console.log('[RemoteMode] Ignoring play command from desktop: app is in background and foreground service is dead');
             } else {
-                TrackPlayer.play();
+                void TrackPlayer.play().catch(error => {
+                    console.warn('[RemoteMode] Failed to resume mirrored playback:', error);
+                });
             }
         } else {
-            TrackPlayer.pause();
+            void TrackPlayer.pause().catch(error => {
+                console.warn('[RemoteMode] Failed to pause mirrored playback:', error);
+            });
         }
     } catch (e) {
         console.error('Failed to sync TrackPlayer state', e);
@@ -3777,39 +3826,42 @@ webSocketService.on('artist-collection-data', (artistCollection) => {
 // The actions handle the state setting directly via promise handling rather than event listeners.
 
 webSocketService.on('time-update', async (payload) => {
-    if (useStore.getState().mode !== 'remote' || !useStore.getState().storeInitialized) return;
+    const state = useStore.getState();
+    if (state.mode !== 'remote' || !state.storeInitialized) return;
 
-    // Enforce monotonicity to prevent time oscillation from jittery messages.
-    // Only allow time to go backwards if it's a significant jump (seek/track change).
-    if (payload.currentTime !== undefined) {
-        const currentTime = useStore.getState().currentTime;
-        if (payload.currentTime < currentTime && currentTime - payload.currentTime < 2) {
-            // Small backwards jump — skip this update to prevent UI oscillation
-            if (payload.duration !== undefined) {
-                useStore.setState({ duration: payload.duration });
-            }
-            return;
-        }
+    const position = payload.currentTime;
+    if (position === undefined) {
+        useStore.setState(payload);
+        return;
     }
 
+    const now = Date.now();
+    const mediaId = state.queue.items[state.queue.currentIndex]?.id ?? state.currentTrack?.id;
+    const hostIp = state.hostIp;
+    const pending = pendingRemoteSeek;
+    const confirmsSeek = pending !== undefined && pending.mediaId === mediaId && pending.hostIp === hostIp &&
+        now <= pending.expiresAt && Math.abs(position - pending.position) < 0.5;
+    if (pending && (confirmsSeek || now > pending.expiresAt || pending.mediaId !== mediaId || pending.hostIp !== hostIp)) {
+        pendingRemoteSeek = undefined;
+    }
+
+    const positionChange = position - state.currentTime;
+    if (!confirmsSeek && positionChange < 0 && positionChange > -2) {
+        if (payload.duration !== undefined) useStore.setState({ duration: payload.duration });
+        return;
+    }
     useStore.setState(payload);
 
-    // Sync TrackPlayer progress (Smart Sync)
-    // Only seek if we are significantly out of sync (> 2s) to avoid stuttering
-    if (payload.currentTime !== undefined) {
-        try {
-            const progress = TrackPlayer.getProgress();
-            const currentPosition = progress.position;
-            const timeDiff = Math.abs(currentPosition - payload.currentTime);
+    if (isRemoteTrackLoading) return;
+    const isPositionJump = Math.abs(positionChange) >= 2;
+    if (isRemoteMirrorSeeking && !confirmsSeek && !isPositionJump) return;
+    if (!confirmsSeek && !isPositionJump &&
+        (TrackPlayer.getPlaybackState() === PlaybackState.Buffering ||
+            (lastRemoteMirrorSeek && lastRemoteMirrorSeek.mediaId === mediaId && lastRemoteMirrorSeek.hostIp === hostIp &&
+                now - lastRemoteMirrorSeek.startedAt < REMOTE_MIRROR_SEEK_INTERVAL_MS))) return;
+    if (!isRemoteMirrorSeeking && Math.abs(TrackPlayer.getProgress().position - position) <= (confirmsSeek ? 0.1 : 2)) return;
 
-            if (timeDiff > 2) {
-                // console.log(`Syncing time: remote=${payload.currentTime}, local=${currentPosition}, diff=${timeDiff}`);
-                TrackPlayer.seekTo(payload.currentTime);
-            }
-        } catch {
-            // Ignore errors (e.g. if player not ready)
-        }
-    }
+    await syncRemoteMirrorPosition({ position, mediaId, hostIp });
 });
 
 const { mobileCacheService: cacheSvc } = require('../services/MobileCacheService');
