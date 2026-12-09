@@ -87,3 +87,4 @@ mobile/.jest-cache/
 specs/
 .specify/
 .playwright-mcp/
+.codex-attachments/
