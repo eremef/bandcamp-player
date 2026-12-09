@@ -7,6 +7,7 @@ interface PreviewEvent {
     audible: boolean;
     episodeId?: string;
     outcome?: string;
+    ended?: boolean;
 }
 
 interface PreviewWindow extends Window {
@@ -166,6 +167,55 @@ test.describe('Bandcamp Discovery preview coordination', () => {
         await setDiscoveryAudible(electronApp, contentsId, false);
         await window.getByRole('button', { name: 'Stop Preview' }).click();
         await expect.poll(async () => (await getPlayerState(window)).isPlaying).toBe(false);
+    });
+
+    test('rearms the same Bandcamp media after a verified pause boundary', async ({ electronApp, window }) => {
+        await installPreviewFixture(electronApp);
+        const { contentsId } = await openDiscoveryAlbum(electronApp, window);
+        await recordPreviewEvents(window);
+
+        const playerTrack: Track = {
+            ...discoveryFixtureAlbum.tracks[0],
+            id: 'preview-pause-boundary-track',
+            title: 'Preview pause boundary player track',
+            streamUrl: `data:audio/wav;base64,${getDiscoveryFixtureWave().toString('base64')}`,
+        };
+        await window.evaluate(async (track) => window.electron.player.play(track), playerTrack);
+        await expect.poll(async () => (await getPlayerState(window)).isPlaying).toBe(true);
+
+        const startPreview = `(() => {
+            const audio = document.querySelector('audio[aria-label="Preview"]');
+            return audio ? audio.play().then(() => true, () => false) : false;
+        })()`;
+        const previewOutcomes = async () => (await getPreviewEvents(window)).filter((event) => event.outcome !== undefined);
+
+        await setDiscoveryAudible(electronApp, contentsId, true);
+        await expect(executeInDiscoveryView(electronApp, contentsId, startPreview)).resolves.toBe(true);
+        await emitDiscoveryAudible(electronApp, contentsId, true);
+        await expect.poll(async () => (await previewOutcomes()).length, { timeout: 10_000 }).toBe(1);
+        await expect.poll(async () => (await getPlayerState(window)).isPlaying).toBe(false);
+
+        const firstEpisodeId = (await previewOutcomes())[0].episodeId;
+        expect(firstEpisodeId).toBeTruthy();
+        await expect(executeInDiscoveryView(electronApp, contentsId, `(() => {
+            const audio = document.querySelector('audio[aria-label="Preview"]');
+            if (!audio) return false;
+            audio.pause();
+            return audio.paused;
+        })()`)).resolves.toBe(true);
+        await setDiscoveryAudible(electronApp, contentsId, false);
+        await emitDiscoveryAudible(electronApp, contentsId, false);
+        await expect.poll(async () => (await getPreviewEvents(window)).some((event) => event.ended && event.episodeId === firstEpisodeId)).toBe(true);
+
+        await window.evaluate(async () => window.electron.player.play());
+        await expect.poll(async () => (await getPlayerState(window)).isPlaying).toBe(true);
+        await setDiscoveryAudible(electronApp, contentsId, true);
+        await expect(executeInDiscoveryView(electronApp, contentsId, startPreview)).resolves.toBe(true);
+        await emitDiscoveryAudible(electronApp, contentsId, true);
+        await expect.poll(async () => (await previewOutcomes()).length, { timeout: 10_000 }).toBe(2);
+        await expect.poll(async () => (await getPlayerState(window)).isPlaying).toBe(false);
+        const episodes = await previewOutcomes();
+        expect(episodes[1].episodeId).not.toBe(firstEpisodeId);
     });
 
     test('does not qualify a silent introduction just because unrelated media is audible', async ({ electronApp, window }) => {

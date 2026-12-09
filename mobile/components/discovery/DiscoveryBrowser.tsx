@@ -2,7 +2,60 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { findNodeHandle, View } from 'react-native';
 import { WebView, type WebViewNavigation, type WebViewProps } from 'react-native-webview';
 import { isBandcampBrowseUrl } from '@shared/discovery-url';
+import { getDiscoverySearchThemeCss, isDiscoveryPageTheme, type DiscoveryPageTheme } from '@shared/discovery-theme';
 import DiscoveryMedia, { type DiscoveryPreviewObservation } from '../../modules/discovery-media';
+
+const MOBILE_SEARCH_THEME_STYLE_ID = '__beta_player_mobile_search_theme__';
+const MOBILE_SEARCH_FILTER_CSS = `
+#search-filters .filter-link {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface-raised) !important;
+    border-color: var(--beta-search-border) !important;
+}
+
+#search-filters .filter-link--active {
+    color: var(--beta-search-text-on-accent) !important;
+    background-color: var(--beta-search-accent) !important;
+    border-color: var(--beta-search-accent) !important;
+}
+
+.searchresult {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface) !important;
+}
+`;
+
+function isBandcampSearchUrl(value: string): boolean {
+    if (!isBandcampBrowseUrl(value)) return false;
+    try {
+        const url = new URL(value);
+        return ['bandcamp.com', 'www.bandcamp.com'].includes(url.hostname.toLowerCase()) &&
+            url.pathname.replace(/\/$/u, '') === '/search';
+    } catch {
+        return false;
+    }
+}
+
+function getSearchThemeScript(theme: DiscoveryPageTheme): string {
+    const css = JSON.stringify(`${getDiscoverySearchThemeCss(theme)}${MOBILE_SEARCH_FILTER_CSS}`);
+    const styleId = JSON.stringify(MOBILE_SEARCH_THEME_STYLE_ID);
+    return `(() => {
+        const styleId = ${styleId};
+        let style = document.getElementById(styleId);
+        if (!style) {
+            style = document.createElement('style');
+            style.id = styleId;
+            (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = ${css};
+        return true;
+    })(); true;`;
+}
+
+const CLEAR_SEARCH_THEME_SCRIPT = `(() => {
+    document.getElementById('${MOBILE_SEARCH_THEME_STYLE_ID}')?.remove();
+    return true;
+})(); true;`;
 
 export interface DiscoveryBrowserHandle {
     navigateTo: (url: string) => boolean;
@@ -23,6 +76,7 @@ interface DiscoveryBrowserProps {
     visitId: string;
     onPreviewObservation?: (observation: DiscoveryPreviewObservation) => void;
     resetToken?: number;
+    pageTheme?: DiscoveryPageTheme;
 }
 
 export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrowserProps>(function DiscoveryBrowser({
@@ -35,6 +89,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
     visitId,
     onPreviewObservation,
     resetToken = 0,
+    pageTheme,
 }, ref) {
     const webView = useRef<WebView<object>>(null);
     const hostView = useRef<ComponentRef<typeof View>>(null);
@@ -53,6 +108,20 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
     useEffect(() => {
         previewCallback.current = onPreviewObservation;
     }, [onPreviewObservation]);
+
+    const applyPageTheme = useCallback((url: string) => {
+        if (!webView.current) return;
+        const script = pageTheme && isDiscoveryPageTheme(pageTheme) && isBandcampSearchUrl(url)
+            ? getSearchThemeScript(pageTheme)
+            : CLEAR_SEARCH_THEME_SCRIPT;
+        webView.current.injectJavaScript(script);
+    }, [pageTheme]);
+
+    useEffect(() => {
+        if (resetToken !== previousResetToken.current || !committedUrl ||
+            committedGeneration !== documentGeneration.current || !webView.current) return;
+        applyPageTheme(committedUrl);
+    }, [applyPageTheme, committedGeneration, committedUrl, resetToken]);
 
     useLayoutEffect(() => {
         if (previousResetToken.current === resetToken) return;
@@ -189,7 +258,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
                 key={resetToken}
                 ref={webView}
                 source={{ uri: isBandcampBrowseUrl(initialUrl) ? initialUrl : 'https://bandcamp.com/discover' }}
-                style={{ flex: 1 }}
+                style={{ flex: 1, backgroundColor: pageTheme?.background }}
                 originWhitelist={['*']}
                 javaScriptEnabled
                 domStorageEnabled
@@ -208,6 +277,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
                     committedUrlRef.current = loadedUrl;
                     setCommittedGeneration(documentGeneration.current);
                     setCommittedUrl(loadedUrl);
+                    applyPageTheme(loadedUrl);
                 }}
                 onError={handleError}
                 onHttpError={handleNavigationError}

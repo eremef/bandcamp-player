@@ -318,6 +318,50 @@ describe('DiscoveryBrowserService', () => {
         browser.destroy();
     });
 
+    it('rearms the same media only after a verified pause boundary', async () => {
+        vi.useFakeTimers();
+        const { browser, onPreviewAudio, view } = await createBrowser();
+        browser.setBounds({ x: 0, y: 0, width: 400, height: 300 });
+        view.webContents.isCurrentlyAudible.mockReturnValue(true);
+        let reads = 0;
+        let paused = false;
+        let episodeId = 'same-source:0';
+        view.webContents.executeJavaScript.mockImplementation(async () => {
+            reads += 1;
+            return [mediaObservation(episodeId, 1 + reads * 0.1, undefined, { paused })];
+        });
+
+        getEvent(view, 'audio-state-changed')({ audible: true });
+        await vi.advanceTimersByTimeAsync(200);
+        expect(onPreviewAudio.mock.calls.filter(([state]) => state.audible)).toHaveLength(1);
+
+        getEvent(view, 'audio-state-changed')({ audible: false });
+        reads = 0;
+        getEvent(view, 'media-started-playing')({});
+        await vi.advanceTimersByTimeAsync(200);
+        expect(onPreviewAudio.mock.calls.filter(([state]) => state.audible)).toHaveLength(1);
+
+        paused = true;
+        await vi.advanceTimersByTimeAsync(400);
+        expect(onPreviewAudio).toHaveBeenLastCalledWith({
+            audible: false,
+            ended: true,
+            episodeId: 'same-source:0',
+            viewId: browser.id,
+        });
+
+        paused = false;
+        episodeId = 'same-source:1';
+        reads = 0;
+        getEvent(view, 'media-started-playing')({});
+        await vi.advanceTimersByTimeAsync(200);
+        expect(onPreviewAudio.mock.calls.filter(([state]) => state.audible).map(([state]) => state.episodeId)).toEqual([
+            'same-source:0',
+            'same-source:1',
+        ]);
+        browser.destroy();
+    });
+
     it('rejects muted and unrelated media even when the WebContents is audible', async () => {
         vi.useFakeTimers();
         const { browser, onPreviewAudio, view } = await createBrowser();

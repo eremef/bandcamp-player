@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, userEvent, act, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, screen, userEvent } from '@testing-library/react-native';
 import { useStore } from '../../store';
 import DiscoverScreen from '../../app/discover';
 import DiscoveryAlbumScreen from '../../app/discovery-album';
@@ -9,12 +9,10 @@ import { discoveryTestAlbumReply, DISCOVERY_TEST_ALBUM, DISCOVERY_TEST_RESULTS }
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockUseLocalSearchParams = jest.fn();
-const mockFocus = { current: null as (() => void | (() => void)) | null };
 const mockBrowserProps = { current: null as Record<string, any> | null };
 const mockBrowserHandle = {
     navigateTo: jest.fn(() => true),
     goBack: jest.fn(),
-    goBackTo: jest.fn(async () => true),
     canGoBack: jest.fn(() => true),
     reload: jest.fn(),
     stopPreview: jest.fn(async () => 'stopped' as const),
@@ -22,9 +20,7 @@ const mockBrowserHandle = {
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: mockPush, back: mockBack }),
     useLocalSearchParams: () => mockUseLocalSearchParams(),
-    useFocusEffect: (callback: () => void | (() => void)) => {
-        mockFocus.current = callback;
-    },
+    useFocusEffect: jest.fn(),
 }));
 
 jest.mock('../../components/discovery/DiscoveryBrowser', () => ({
@@ -50,9 +46,7 @@ jest.mock('../../services/DiscoveryAlbumService', () => ({
 describe('Discovery album navigation', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-        mockFocus.current = null;
         mockBrowserProps.current = null;
-        mockBrowserHandle.goBackTo.mockResolvedValue(true);
         jest.mocked(discoveryAlbumService.open).mockResolvedValue({
             status: 'ok',
             eligibility: 'native-playable',
@@ -77,28 +71,17 @@ describe('Discovery album navigation', () => {
     it.each([
         { route: 'direct', destinations: [DISCOVERY_TEST_RESULTS, DISCOVERY_TEST_ALBUM] },
         { route: 'multi-hop', destinations: [DISCOVERY_TEST_RESULTS, 'https://fixture.bandcamp.com/music', DISCOVERY_TEST_ALBUM] },
-    ])('pushes album details and restores the same results anchor after a $route route', async ({ destinations }) => {
-        const user = userEvent.setup();
+    ])('does not expose the removed Discover album actions after a $route route', async ({ destinations }) => {
         await render(<DiscoverScreen />);
 
         const browser = screen.getByTestId('discovery-browser');
-        const focusEffect = mockFocus.current;
-        expect(focusEffect).toBeTruthy();
-        let mountCleanup: void | (() => void);
-        await act(() => { mountCleanup = focusEffect?.(); });
-
         for (const destination of destinations) {
             await fireEvent(browser, 'onDestinationChange', destination);
         }
 
-        await user.press(screen.getByRole('button', { name: 'Open album in Beta Player' }));
-        expect(mockPush).toHaveBeenCalledWith({ pathname: '/discovery-album', params: { url: DISCOVERY_TEST_ALBUM } });
-
-        await act(() => { mountCleanup?.(); });
-        let returnCleanup: void | (() => void);
-        await act(() => { returnCleanup = focusEffect?.(); });
-        await waitFor(() => expect(mockBrowserHandle.goBackTo).toHaveBeenCalledWith(DISCOVERY_TEST_RESULTS));
-        await act(() => { returnCleanup?.(); });
+        expect(screen.queryByRole('button', { name: 'Open album in Beta Player' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Paste Bandcamp link' })).toBeNull();
+        expect(mockPush).not.toHaveBeenCalled();
     });
 
     it('reopens the saved results address after WebView process loss and discloses possible position loss', async () => {

@@ -1,7 +1,7 @@
 import { WebContentsView, type BrowserWindow, type Rectangle } from 'electron';
 import { randomUUID } from 'crypto';
 import { BANDCAMP_DISCOVER_URL, isBandcampBrowseUrl } from '../../shared/discovery-url';
-import type { DiscoveryPageTheme } from '../../shared/discovery-theme';
+import { getDiscoverySearchThemeCss, type DiscoveryPageTheme } from '../../shared/discovery-theme';
 import { getBandcampAccountSession } from './bandcamp-session';
 
 export interface DiscoveryBrowserState {
@@ -63,7 +63,7 @@ const READ_MEDIA_OBSERVATION = `(() => {
     });
     return [...media.keys()].map((item, index) => {
         const record = media.get(item);
-        if (item.ended) record.ended = true;
+        if (item.ended || item.paused) record.ended = true;
         return ({
         index,
         episodeId: String(record.id) + ':' + String(record.generation),
@@ -328,7 +328,7 @@ export class DiscoveryBrowserService {
         if (revision !== this.searchThemeRevision || this.destroyed || this.view.webContents.isDestroyed()) return false;
         if (!this.pageTheme || !this.isBandcampSearchUrl(this.view.webContents.getURL())) return true;
 
-        const key = await this.view.webContents.insertCSS(this.getSearchThemeCss(this.pageTheme)).catch(() => null);
+        const key = await this.view.webContents.insertCSS(getDiscoverySearchThemeCss(this.pageTheme)).catch(() => null);
         if (!key) return false;
         if (revision !== this.searchThemeRevision || this.destroyed || this.view.webContents.isDestroyed()) {
             await this.view.webContents.removeInsertedCSS(key).catch(() => undefined);
@@ -336,117 +336,6 @@ export class DiscoveryBrowserService {
         }
         this.searchThemeCssKey = key;
         return true;
-    }
-
-    private getSearchThemeCss(theme: DiscoveryPageTheme): string {
-        return `
-:root {
-    color-scheme: ${theme.colorScheme} !important;
-    --beta-search-background: ${theme.background};
-    --beta-search-surface: ${theme.surface};
-    --beta-search-surface-raised: ${theme.surfaceRaised};
-    --beta-search-text: ${theme.text};
-    --beta-search-muted-text: ${theme.mutedText};
-    --beta-search-link: ${theme.link};
-    --beta-search-accent: ${theme.accent};
-    --beta-search-accent-hover: ${theme.accentHover};
-    --beta-search-text-on-accent: ${theme.textOnAccent};
-    --beta-search-border: ${theme.border};
-    --beta-search-border-subtle: ${theme.borderSubtle};
-    --beta-search-border-strong: ${theme.borderStrong};
-}
-
-html,
-body,
-#propOpenWrapper,
-#centerWrapper,
-#pgBd,
-#content,
-.search {
-    color-scheme: ${theme.colorScheme} !important;
-    color: var(--beta-search-text) !important;
-    background-color: var(--beta-search-background) !important;
-}
-
-.menu-bar-wrapper {
-    color: var(--beta-search-text) !important;
-    background-color: var(--beta-search-surface) !important;
-    border-color: var(--beta-search-border) !important;
-}
-
-menu-bar {
-    color-scheme: ${theme.colorScheme} !important;
-    --page-background-color: var(--beta-search-surface) !important;
-    --page-text-color: var(--beta-search-text) !important;
-    --page-text-color-secondary: var(--beta-search-muted-text) !important;
-    --default-background-color: var(--beta-search-surface) !important;
-    --default-foreground-color: var(--beta-search-text) !important;
-    --menubar-background-color: var(--beta-search-surface) !important;
-    --menubar-search-input-background-color: var(--beta-search-surface-raised) !important;
-    --menubar-border-color: var(--beta-search-border) !important;
-    --border-color: var(--beta-search-border) !important;
-    --border-color-strong: var(--beta-search-border-strong) !important;
-    --border-color-subtle: var(--beta-search-border-subtle) !important;
-    --bc-link-color: var(--beta-search-link) !important;
-    --input-background-color: var(--beta-search-surface-raised) !important;
-    --g-button-background-color: var(--beta-search-surface-raised) !important;
-    --g-button-text-color: var(--beta-search-text) !important;
-    --g-chip-selected-background-color: var(--beta-search-accent) !important;
-    --g-chip-selected-text-color: var(--beta-search-text-on-accent) !important;
-    --g-chip-background-color: var(--beta-search-surface-raised) !important;
-    --g-chip-text-color: var(--beta-search-text) !important;
-    --g-chip-border-color: var(--beta-search-border) !important;
-}
-
-#searchwidget .searchbox {
-    color: var(--beta-search-text) !important;
-    background-color: var(--beta-search-surface-raised) !important;
-    border-color: var(--beta-search-border-strong) !important;
-}
-
-#searchwidget .searchbox::placeholder {
-    color: var(--beta-search-muted-text) !important;
-}
-
-#searchwidget .searchbutton {
-    color: var(--beta-search-text-on-accent) !important;
-    background-color: var(--beta-search-accent) !important;
-    border-color: var(--beta-search-accent) !important;
-}
-
-#search-filters {
-    border-color: var(--beta-search-border) !important;
-}
-
-#search-filters .filter-link {
-    color: var(--beta-search-muted-text) !important;
-}
-
-#search-filters .filter-link--active {
-    color: var(--beta-search-text) !important;
-    border-color: var(--beta-search-accent) !important;
-}
-
-#centerWrapper a {
-    color: var(--beta-search-link) !important;
-}
-
-#centerWrapper a:hover {
-    color: var(--beta-search-accent-hover) !important;
-}
-
-.searchresult {
-    border-color: var(--beta-search-border-subtle) !important;
-}
-
-.searchresult .result-info,
-.searchresult .itemtype,
-.searchresult .genre,
-.searchresult .tags,
-.rightcol {
-    color: var(--beta-search-muted-text) !important;
-}
-`;
     }
 
     private async confirmPreviewPlayback(): Promise<void> {
@@ -503,7 +392,7 @@ menu-bar {
                 const observations = value as MediaObservation[];
                 for (const episodeId of [...this.activeMediaEpisodes]) {
                     const media = observations.find((item) => item.episodeId === episodeId);
-                    if (media?.ended) this.endMediaEpisode(episodeId);
+                    if (media?.ended || media?.paused) this.endMediaEpisode(episodeId);
                 }
             }).catch(() => undefined);
         }, 400);

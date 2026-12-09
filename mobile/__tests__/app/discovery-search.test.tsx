@@ -1,8 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import * as Clipboard from 'expo-clipboard';
 import DiscoverScreen from '../../app/discover';
 
 const mockNavigate = jest.fn();
@@ -10,7 +8,6 @@ const mockPush = jest.fn();
 
 jest.mock('expo-router', () => ({ useFocusEffect: jest.fn(), useRouter: () => ({ push: mockPush, back: jest.fn() }) }));
 jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn() }));
-jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn() }));
 jest.mock('../../services/DiscoveryPreviewPauseService', () => ({ discoveryPreviewPauseService: { setActive: jest.fn() } }));
 jest.mock('../../components/discovery/DiscoveryBrowser', () => ({
     DiscoveryBrowser: (() => {
@@ -47,36 +44,23 @@ describe('Discover screen', () => {
         expect(mockPush).not.toHaveBeenCalled();
     });
 
-    it('retries the failed results URL and opens a pasted album without changing player state', async () => {
+    it('retries the failed results URL without changing player state', async () => {
         const results = 'https://bandcamp.com/discover/ambient+drone';
-        const album = 'https://fixture.bandcamp.com/album/signal-path';
-        jest.mocked(Clipboard.getStringAsync).mockResolvedValue(`${album}?from=discover`);
         await render(<DiscoverScreen />);
 
         await fireEvent(screen.getByTestId('discovery-browser'), 'onFailure', results);
         expect(screen.getByText('Bandcamp could not load this page.')).toBeTruthy();
         await fireEvent.press(screen.getByText('Retry'));
         expect(mockNavigate).toHaveBeenLastCalledWith(results);
-
-        await fireEvent.press(screen.getByRole('button', { name: 'Paste Bandcamp link' }));
-        expect(mockPush).toHaveBeenCalledWith({ pathname: '/discovery-album', params: { url: album } });
     });
 
-    it('can revise a successful search and rejects a pasted non-album URL', async () => {
-        const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-        try {
-            jest.mocked(Clipboard.getStringAsync).mockResolvedValue('https://bandcamp.com/discover');
-            await render(<DiscoverScreen />);
-            await fireEvent(screen.getByTestId('discovery-browser'), 'onDestinationChange', 'https://bandcamp.com/search?q=no%20matches');
-            expect(screen.queryByText('Bandcamp could not load this page.')).toBeNull();
-            await fireEvent.changeText(screen.getByLabelText('Search Bandcamp'), 'another query');
-            await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
-            expect(mockNavigate).toHaveBeenLastCalledWith('https://bandcamp.com/search?q=another%20query');
-            await fireEvent.press(screen.getByRole('button', { name: 'Paste Bandcamp link' }));
-            expect(alert).toHaveBeenCalledWith('Unsupported Bandcamp link', expect.any(String));
-            expect(mockPush).not.toHaveBeenCalled();
-        } finally {
-            alert.mockRestore();
-        }
+    it('can revise a successful search', async () => {
+        await render(<DiscoverScreen />);
+        await fireEvent(screen.getByTestId('discovery-browser'), 'onDestinationChange', 'https://bandcamp.com/search?q=no%20matches');
+        expect(screen.queryByText('Bandcamp could not load this page.')).toBeNull();
+        await fireEvent.changeText(screen.getByLabelText('Search Bandcamp'), 'another query');
+        await fireEvent.press(screen.getByRole('button', { name: 'Search' }));
+        expect(mockNavigate).toHaveBeenLastCalledWith('https://bandcamp.com/search?q=another%20query');
+        expect(mockPush).not.toHaveBeenCalled();
     });
 });
