@@ -1,4 +1,5 @@
 import { IpcMain, BrowserWindow, app, shell, nativeTheme, dialog } from "electron";
+import type { IpcMainInvokeEvent } from "electron";
 import * as fs from "fs/promises";
 import * as dns from "dns";
 import {
@@ -16,6 +17,7 @@ import {
   SYSTEM_CHANNELS,
   UPDATE_CHANNELS,
   CAST_CHANNELS,
+  DISCOVERY_CHANNELS,
 } from "../shared/ipc-channels";
 import type {
   Track,
@@ -38,6 +40,9 @@ import { simulationService } from "./services/simulation.service";
 import { remoteConfigService } from "../shared/remote-config.service";
 import { getAutostart, setAutostart } from "./services/autostart.service";
 import { loggerService } from "./services/logger";
+import type { DiscoveryBrowserService } from "./services/discovery-browser.service";
+import { isBandcampBrowseUrl } from "../shared/discovery-url";
+import { isDiscoveryPageTheme } from "../shared/discovery-theme";
 
 // ============================================================================
 // Connectivity Helper
@@ -69,6 +74,9 @@ interface Services {
   getMainWindow: () => BrowserWindow | null;
   getMiniPlayerWindow: () => BrowserWindow | null;
   toggleMiniPlayer: () => void;
+  getDiscoveryBrowser: () => DiscoveryBrowserService | null;
+  createDiscoveryBrowser: (initialUrl?: string) => DiscoveryBrowserService | null;
+  destroyDiscoveryBrowser: () => void;
 }
 
 export function registerIpcHandlers(ipcMain: IpcMain, services: Services) {
@@ -86,6 +94,9 @@ export function registerIpcHandlers(ipcMain: IpcMain, services: Services) {
     getMainWindow,
     getMiniPlayerWindow,
     toggleMiniPlayer,
+    getDiscoveryBrowser,
+    createDiscoveryBrowser,
+    destroyDiscoveryBrowser,
   } = services;
 
   // Helper to send to all windows
@@ -94,6 +105,60 @@ export function registerIpcHandlers(ipcMain: IpcMain, services: Services) {
     getMiniPlayerWindow()?.webContents.send(channel, data);
   };
 
+  const isTrustedDiscoverySender = (event: IpcMainInvokeEvent) => {
+    const mainWindow = getMainWindow();
+    return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame;
+  };
+
+  ipcMain.handle(DISCOVERY_CHANNELS.CREATE_BROWSER, (event, initialUrl: unknown) => {
+    if (!isTrustedDiscoverySender(event)) return null;
+    if (initialUrl !== undefined && !isBandcampBrowseUrl(initialUrl)) return null;
+    return createDiscoveryBrowser(typeof initialUrl === 'string' ? initialUrl : undefined)?.id ?? null;
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.SET_THEME, (event, theme: unknown) => {
+    if (!isTrustedDiscoverySender(event) || !isDiscoveryPageTheme(theme)) return false;
+    return getDiscoveryBrowser()?.setTheme(theme) ?? false;
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.SET_BOUNDS, (event, bounds: unknown) => {
+    if (!isTrustedDiscoverySender(event) || !bounds || typeof bounds !== 'object') return false;
+    const rect = bounds as Record<string, unknown>;
+    if (![rect.x, rect.y, rect.width, rect.height].every((value) => typeof value === 'number' && Number.isFinite(value))) return false;
+    const { x, y, width, height } = rect as { x: number; y: number; width: number; height: number };
+    if (Math.abs(x) > 20_000 || Math.abs(y) > 20_000 || width < 0 || height < 0 || width > 20_000 || height > 20_000) return false;
+    getDiscoveryBrowser()?.setBounds({ x, y, width, height });
+    return true;
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.NAVIGATE, (event, url: unknown) => {
+    if (!isTrustedDiscoverySender(event)) return false;
+    return getDiscoveryBrowser()?.navigate(url) ?? false;
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.BACK, (event) => {
+    if (!isTrustedDiscoverySender(event)) return;
+    getDiscoveryBrowser()?.back();
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.FORWARD, (event) => {
+    if (!isTrustedDiscoverySender(event)) return;
+    getDiscoveryBrowser()?.forward();
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.RELOAD, (event) => {
+    if (!isTrustedDiscoverySender(event)) return;
+    getDiscoveryBrowser()?.reload();
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.DESTROY_BROWSER, (event) => {
+    if (!isTrustedDiscoverySender(event)) return;
+    destroyDiscoveryBrowser();
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.OPEN_EXTERNAL, (event, url: unknown) => {
+    if (!isTrustedDiscoverySender(event) || !isBandcampBrowseUrl(url)) return false;
+    return shell.openExternal(url);
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.STOP_PREVIEW, async (event, viewId: unknown) => {
+    const browser = getDiscoveryBrowser();
+    if (!isTrustedDiscoverySender(event) || !browser || viewId !== browser.id) return false;
+    const stopped = await browser.stopPreview();
+    if (!stopped && getDiscoveryBrowser() === browser) destroyDiscoveryBrowser();
+    return stopped;
+  });
   // ---- Authentication ----
   ipcMain.handle(AUTH_CHANNELS.LOGIN, () => authService.login());
   ipcMain.handle(AUTH_CHANNELS.LOGOUT, () => authService.logout());

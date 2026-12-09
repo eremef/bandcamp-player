@@ -88,6 +88,50 @@ class MobilePlayerService {
         };
     }
 
+    public async pauseForDiscoveryPreview(expectedTrackId: string): Promise<'paused' | 'already-idle' | 'changed' | 'unconfirmed'> {
+        const before = useStore.getState();
+        if (before.mode !== 'standalone' || before.currentTrack?.id !== expectedTrackId) return 'changed';
+        const beforeQueueItem = before.queue.items[before.queue.currentIndex]?.id;
+        let nativeBefore: Awaited<ReturnType<typeof TrackPlayer.getNativePlayerState>>;
+        try {
+            nativeBefore = await TrackPlayer.getNativePlayerState();
+        } catch {
+            return 'unconfirmed';
+        }
+        if (useStore.getState().currentTrack?.id !== expectedTrackId || useStore.getState().mode !== 'standalone') return 'changed';
+        if ((nativeBefore.currentState === 'paused' || nativeBefore.currentState === 'stopped') && before.userIntendedPause) {
+            return 'already-idle';
+        }
+
+        const nativePosition = Number.isFinite(nativeBefore.currentPosition) ? Math.max(0, nativeBefore.currentPosition) : before.currentTime;
+        this.pausedPosition = nativePosition;
+        this.pause();
+        const pauseActionRevision = this.userPlaybackActionRevision;
+        const deadline = Date.now() + 2_900;
+        while (Date.now() < deadline) {
+            const current = useStore.getState();
+            if (this.userPlaybackActionRevision !== pauseActionRevision || current.mode !== 'standalone' ||
+                current.currentTrack?.id !== expectedTrackId || current.queue.items[current.queue.currentIndex]?.id !== beforeQueueItem) {
+                return 'changed';
+            }
+            try {
+                const nativeState = await TrackPlayer.getNativePlayerState();
+                if ((nativeState.currentState === 'paused' || nativeState.currentState === 'stopped') &&
+                    (!nativeState.currentTrack || nativeState.currentTrack.id === expectedTrackId)) {
+                    const position = Number.isFinite(nativeState.currentPosition) ? Math.max(0, nativeState.currentPosition) : nativePosition;
+                    this.pausedPosition = position;
+                    useStore.setState({ isPlaying: false, userIntendedPause: true, currentTime: position });
+                    void useStore.getState().saveQueue();
+                    return 'paused';
+                }
+            } catch {
+                return 'unconfirmed';
+            }
+            await new Promise((resolve) => setTimeout(resolve, 75));
+        }
+        return 'unconfirmed';
+    }
+
     private recordUserPlaybackAction() {
         this.userPlaybackActionRevision++;
     }

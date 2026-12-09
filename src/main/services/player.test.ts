@@ -59,6 +59,8 @@ describe("PlayerService", () => {
         .fn()
         .mockResolvedValue({ streamUrl: "http://default.stream", duration: 0 }),
       getTrackStreamUrl: vi.fn().mockResolvedValue("http://default.stream"),
+      getDiscoveryOwnedAlbum: vi.fn().mockReturnValue(null),
+      getDiscoveryAlbumDetails: vi.fn(),
     };
 
     // Make cast service an EventEmitter for listener tests
@@ -94,6 +96,171 @@ describe("PlayerService", () => {
     vi.spyOn(console, "log").mockImplementation(() => { });
     vi.spyOn(console, "error").mockImplementation(() => { });
     vi.spyOn(console, "warn").mockImplementation(() => { });
+  });
+
+  it('publishes a new discovery playback revision after a seek', async () => {
+    await playerService.play(mockTrack, true);
+    const before = playerService.getDiscoveryPlaybackSnapshot();
+    const publishedStates: any[] = [];
+    playerService.on('state-changed', state => publishedStates.push(state));
+
+    playerService.seek(42);
+
+    const after = playerService.getDiscoveryPlaybackSnapshot();
+    expect(after.revision).toBeGreaterThan(before.revision);
+    expect(playerService.getState().discoveryPlaybackRevision).toBe(after.revision);
+    expect(publishedStates.at(-1)).toMatchObject({ discoveryPlaybackRevision: after.revision });
+    await expect(playerService.pauseForDiscoveryPreview(mockTrack.id, before.revision)).resolves.toBe('changed');
+    expect(playerService.getState()).toMatchObject({ isPlaying: true, currentTrack: { id: mockTrack.id } });
+  });
+
+  it('does not pause a changed output and keeps metadata-only album actions read-only', async () => {
+    const track = { ...mockTrack };
+    await playerService.play(track, true);
+    const before = playerService.getDiscoveryPlaybackSnapshot();
+
+    await expect(playerService.pauseForDiscoveryPreview(track.id, before.revision - 1)).resolves.toBe('changed');
+    expect(playerService.getState()).toMatchObject({ isPlaying: true, currentTrack: { id: track.id } });
+    expect(mockCastService.pauseAndWait).not.toHaveBeenCalled();
+
+    mockCastService.emit('status-changed', { status: 'connected' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const castingSnapshot = playerService.getDiscoveryPlaybackSnapshot();
+    mockCastService.emit('status-changed', { status: 'disconnected' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await expect(playerService.pauseForDiscoveryPreview(track.id, castingSnapshot.revision)).resolves.toBe('changed');
+    expect(mockCastService.pauseAndWait).not.toHaveBeenCalled();
+
+    mockScraperService.getDiscoveryAlbumDetails.mockResolvedValue({
+      status: 'ok',
+      album: { id: 'unowned', title: 'Unowned', tracks: [], trackCount: 0 },
+      eligibility: 'metadata-only',
+    });
+    const queueBefore = playerService.getQueue();
+    const action = await playerService.applyDiscoveryAlbumAction('https://artist.bandcamp.com/album/unowned', 'queue-album');
+
+    expect(action).toEqual({ status: 'error', code: 'not-eligible' });
+    expect(playerService.getQueue()).toEqual(queueBefore);
+    expect(mockScraperService.getDiscoveryAlbumDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it('dispatches one cast pause and confirms it within the remaining preview budget', async () => {
+    const track = { ...mockTrack };
+    await playerService.play(track, true);
+    mockCastService.emit('status-changed', { status: 'connected' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    mockCastService.waitForPlaybackState.mockResolvedValue({ playerState: 'PAUSED' });
+    const snapshot = playerService.getDiscoveryPlaybackSnapshot();
+
+    await expect(playerService.pauseForDiscoveryPreview(track.id, snapshot.revision, 250)).resolves.toBe('paused');
+
+    expect(mockCastService.pause).toHaveBeenCalledTimes(1);
+    expect(mockCastService.pauseAndWait).not.toHaveBeenCalled();
+    expect(mockCastService.waitForPlaybackState).toHaveBeenCalledWith('PAUSED', expect.any(Number));
+    expect(playerService.getState()).toMatchObject({ isPlaying: false, currentTrack: { id: track.id } });
+  });
+
+  it('reports already-idle only after the current renderer confirms pause', async () => {
+    const track = { ...mockTrack };
+    await playerService.play(track, true);
+    playerService.pause();
+    const confirmationId = playerService.getState().playbackConfirmationId!;
+    playerService.reportLocalPlaybackStatus(track.id, confirmationId, false, 12);
+    const snapshot = playerService.getDiscoveryPlaybackSnapshot();
+
+    await expect(playerService.pauseForDiscoveryPreview(track.id, snapshot.revision)).resolves.toBe('already-idle');
+    expect(mockCastService.pause).not.toHaveBeenCalled();
+    expect(playerService.getState()).toMatchObject({ isPlaying: false, currentTrack: { id: track.id }, currentTime: 12 });
+  });
+
+  it('confirms an active local preview pause while preserving position and queue', async () => {
+    const track = { ...mockTrack };
+    const queuedTrack = { ...mockTrack, id: 'queued-track', title: 'Queued Track' };
+    await playerService.play(track, true);
+    playerService.updateTime(42, 100);
+    playerService.addToQueue(queuedTrack);
+    const before = playerService.getDiscoveryPlaybackSnapshot();
+    const queueBefore = playerService.getQueue();
+
+    const pending = playerService.pauseForDiscoveryPreview(track.id, before.revision);
+    await vi.waitFor(() => expect((playerService as any).localPlaybackWaiters.size).toBe(1));
+    const pauseConfirmationId = playerService.getState().playbackConfirmationId!;
+    playerService.reportLocalPlaybackStatus(track.id, pauseConfirmationId, false, 42);
+
+    await expect(pending).resolves.toBe('paused');
+    expect(playerService.getState()).toMatchObject({
+      currentTrack: { id: track.id },
+      currentTime: 42,
+      isPlaying: false,
+      queue: queueBefore,
+    });
+    expect(playerService.getQueue()).toEqual(queueBefore);
+  });
+
+  it('does not re-pause after an explicit resume while preview pause confirmation is pending', async () => {
+    const track = { ...mockTrack };
+    const queuedTrack = { ...mockTrack, id: 'queued-track', title: 'Queued Track' };
+    await playerService.play(track, true);
+    playerService.updateTime(42, 100);
+    playerService.addToQueue(queuedTrack);
+    const queueBefore = playerService.getQueue();
+    const before = playerService.getDiscoveryPlaybackSnapshot();
+
+    const pending = playerService.pauseForDiscoveryPreview(track.id, before.revision, 50);
+    await vi.waitFor(() => expect((playerService as any).localPlaybackWaiters.size).toBe(1));
+    const pauseConfirmationId = playerService.getState().playbackConfirmationId!;
+
+    await playerService.play();
+    const resumeConfirmationId = playerService.getState().playbackConfirmationId!;
+    playerService.reportLocalPlaybackStatus(track.id, resumeConfirmationId, true, 42);
+    playerService.reportLocalPlaybackStatus(track.id, pauseConfirmationId, false, 42);
+
+    await expect(pending).resolves.toBe('changed');
+    expect(playerService.getState()).toMatchObject({
+      currentTrack: { id: track.id },
+      currentTime: 42,
+      isPlaying: true,
+      queue: queueBefore,
+    });
+    expect(playerService.getQueue()).toEqual(queueBefore);
+  });
+
+  it('does not mutate playback or queue when Discovery action preparation expires', async () => {
+    await playerService.play({ ...mockTrack }, true);
+    const queueBefore = playerService.getQueue();
+    const stateBefore = playerService.getState();
+    const versionsBefore = playerService.getHandoffVersions();
+    const ownedAlbum = {
+      id: 'owned-album',
+      title: 'Owned Album',
+      artist: 'Artist',
+      bandcampUrl: 'https://artist.bandcamp.com/album/owned-album',
+      tracks: [{ ...mockTrack, id: 'owned-track', hasStream: true }],
+      trackCount: 1,
+    };
+    mockScraperService.getDiscoveryOwnedAlbum.mockReturnValue(ownedAlbum);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    mockScraperService.getDiscoveryAlbumDetails.mockImplementation(async () => {
+      now += 25;
+      return { status: 'ok', album: ownedAlbum, eligibility: 'metadata-only' };
+    });
+
+    const result = await playerService.applyDiscoveryAlbumAction(
+      ownedAlbum.bandcampUrl,
+      'play-album',
+      now + 10,
+    ).finally(() => clock.mockRestore());
+
+    expect(result).toEqual({ status: 'error', code: 'timed-out' });
+    expect(playerService.getQueue()).toEqual(queueBefore);
+    expect(playerService.getState()).toMatchObject({
+      currentTrack: stateBefore.currentTrack,
+      currentTime: stateBefore.currentTime,
+      isPlaying: stateBefore.isPlaying,
+    });
+    expect(mockScraperService.getDiscoveryAlbumDetails).toHaveBeenCalledTimes(1);
+    expect(playerService.getHandoffVersions()).toEqual(versionsBefore);
   });
 
   afterEach(() => {

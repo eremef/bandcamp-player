@@ -166,6 +166,7 @@ export interface PlayerState {
   queue: Queue;
   isCasting: boolean;
   playbackConfirmationId?: string;
+  discoveryPlaybackRevision?: number;
   castDevice?: CastDevice;
   error?: string | null;
 }
@@ -345,6 +346,7 @@ export interface CacheStats {
 // ============================================================================
 
 export type ViewType =
+  | "discover"
   | "collection"
   | "playlists"
   | "playlist-detail"

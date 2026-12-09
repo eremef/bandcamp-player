@@ -6,6 +6,7 @@ import * as http from "http";
 import type { IncomingMessage, ServerResponse } from "http";
 import { TrayService } from "./services/tray.service";
 import { AuthService } from "./services/auth.service";
+import { getBandcampAccountSession, migrateBandcampCookies } from "./services/bandcamp-session";
 import { ScraperService } from "./services/scraper.service";
 import { PlayerService } from "./services/player.service";
 import { CacheService } from "./services/cache.service";
@@ -19,6 +20,10 @@ import { DiscordService } from "./services/discord.service";
 import { Database } from "./database/database";
 import { registerIpcHandlers } from "./ipc-handlers";
 import { loggerService } from "./services/logger";
+import { DiscoveryBrowserService } from "./services/discovery-browser.service";
+import type { DiscoveryBrowserState } from "./services/discovery-browser.service";
+import { DISCOVERY_CHANNELS } from "../shared/ipc-channels";
+import type { DiscoveryPreviewOutcome } from "../shared/discovery-preview";
 
 // Initialize global file logger before any other service logs
 loggerService.init();
@@ -72,6 +77,8 @@ let thumbarService: ThumbarService | null = null;
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 let discordService: DiscordService | null = null;
 let cacheServer: http.Server | null = null;
+let discoveryBrowser: DiscoveryBrowserService | null = null;
+const pausedDiscoveryPreviewEpisodes = new Set<string>();
 
 // ============================================================================
 // Window Creation
@@ -165,6 +172,8 @@ function createMainWindow(
   });
 
   window.on("closed", () => {
+    discoveryBrowser?.destroy();
+    discoveryBrowser = null;
     mainWindow = null;
   });
 
@@ -221,7 +230,16 @@ async function initializeServices() {
   database = new Database(path.join(userDataPath, "bandcamp-player.db"));
 
   // Initialize services
-  authService = new AuthService(session.defaultSession, () =>
+  const bandcampAccountSession = getBandcampAccountSession();
+  try {
+    const migration = await migrateBandcampCookies(session.defaultSession, bandcampAccountSession);
+    if (migration.sourceCleanupIncomplete) {
+      console.warn("[Main] Some old Bandcamp session cookies could not be removed after migration.");
+    }
+  } catch {
+    console.error("[Main] Could not migrate the saved Bandcamp login. Sign in again to use it in Discover.");
+  }
+  authService = new AuthService(bandcampAccountSession, () =>
     database.getSettings(),
   );
   scraperService = new ScraperService(authService, database);
@@ -311,10 +329,57 @@ async function initializeServices() {
     getMainWindow: () => mainWindow,
     getMiniPlayerWindow: () => miniPlayerWindow,
     toggleMiniPlayer,
+    getDiscoveryBrowser: () => discoveryBrowser,
+    destroyDiscoveryBrowser: () => {
+      discoveryBrowser?.destroy();
+      discoveryBrowser = null;
+    },
+    createDiscoveryBrowser: (initialUrl) => {
+      const owner = mainWindow;
+      if (!owner || owner.isDestroyed()) return null;
+      if (!discoveryBrowser) {
+        const publish = (channel: string, payload: unknown) => {
+          if (mainWindow !== owner || owner.isDestroyed()) return;
+          const contents = owner.webContents;
+          if (!contents.isDestroyed()) contents.send(channel, payload);
+        };
+        discoveryBrowser = new DiscoveryBrowserService(
+          owner,
+          (state: DiscoveryBrowserState) => publish(DISCOVERY_CHANNELS.ON_BROWSER_STATE, state),
+          ({ audible, viewId, episodeId, ended }) => {
+            if (ended && episodeId) {
+              pausedDiscoveryPreviewEpisodes.delete(`${viewId}:${episodeId}`);
+              publish(DISCOVERY_CHANNELS.ON_PREVIEW_AUDIO, { audible: false, viewId, episodeId, ended: true });
+              return;
+            }
+            if (!audible) {
+              publish(DISCOVERY_CHANNELS.ON_PREVIEW_AUDIO, { audible: false, viewId, episodeId });
+              return;
+            }
+            if (!episodeId) return;
+            const episodeKey = `${viewId}:${episodeId}`;
+            if (pausedDiscoveryPreviewEpisodes.has(episodeKey)) return;
+            pausedDiscoveryPreviewEpisodes.add(episodeKey);
+            const snapshot = playerService.getDiscoveryPlaybackSnapshot();
+            const pause = async (): Promise<DiscoveryPreviewOutcome> => {
+              if (!snapshot.isPlaying || !snapshot.trackId) return 'already-idle';
+              return playerService.pauseForDiscoveryPreview(snapshot.trackId, snapshot.revision);
+            };
+            void pause().then((outcome) => {
+              if (discoveryBrowser?.id === viewId) publish(DISCOVERY_CHANNELS.ON_PREVIEW_AUDIO, { audible: true, viewId, episodeId, outcome });
+            }).catch(() => {
+              if (discoveryBrowser?.id === viewId) publish(DISCOVERY_CHANNELS.ON_PREVIEW_AUDIO, { audible: true, viewId, episodeId, outcome: 'unconfirmed' satisfies DiscoveryPreviewOutcome });
+            });
+          },
+          initialUrl,
+        );
+      }
+      return discoveryBrowser;
+    },
   });
 
   // Inject headers for all requests to Bandcamp
-  session.defaultSession.webRequest.onBeforeSendHeaders(
+  bandcampAccountSession.webRequest.onBeforeSendHeaders(
     { urls: ["*://*.bandcamp.com/*", "*://*.bcbits.com/*"] },
     (details, callback) => {
       details.requestHeaders["Referer"] = "https://bandcamp.com/";

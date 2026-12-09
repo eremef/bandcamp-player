@@ -2,6 +2,7 @@
 node_modules/
 
 # Build output
+build/
 dist/
 release/
 
@@ -18,6 +19,7 @@ npm-debug.log*
 Thumbs.db
 
 # Environment
+.env*
 .env
 .env.local
 
@@ -77,6 +79,11 @@ scratch/
 .serena/
 mobile/modules/pinned-websocket/android/.gradle/
 mobile/modules/pinned-websocket/android/build/
+mobile/modules/discovery-media/android/.gradle/
+mobile/modules/discovery-media/android/build/
 mobile/.jest-cache/
 .tmp-electron-builder-check/
 .tmp-eb-x64-check/
+specs/
+.specify/
+.playwright-mcp/

@@ -5,6 +5,7 @@ import type {
     RepeatMode as NitroRepeatMode,
     TrackItem,
     TrackPlayerState as NitroPlaybackState,
+    PlayerState as NitroPlayerState,
 } from 'react-native-nitro-player';
 
 export const PlaybackState = {
@@ -332,6 +333,10 @@ class NitroPlayerAdapter {
 
     public getPlaybackState(): PlaybackStateValue {
         return this.playbackState;
+    }
+
+    public getNativePlayerState(): Promise<NitroPlayerState> {
+        return TrackPlayer.getState();
     }
 
     public isPlaying(): boolean {

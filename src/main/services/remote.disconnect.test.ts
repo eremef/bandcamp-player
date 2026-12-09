@@ -57,6 +57,7 @@ describe('RemoteControlService Disconnect Flow', () => {
             off: vi.fn(),
             getState: vi.fn().mockReturnValue({ isPlaying: false }),
             getHandoffVersions: vi.fn().mockReturnValue({ queueVersion: 0, actionVersion: 0 }),
+            getDiscoveryPlaybackSnapshot: vi.fn().mockReturnValue({ trackId: null, revision: 0, isPlaying: false, isCasting: false }),
         } as unknown as PlayerService;
 
         mockScraperService = {} as unknown as ScraperService;

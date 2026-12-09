@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useStore } from '../../store/store';
 import { useShallow } from 'zustand/react/shallow';
 import type { ViewType } from '../../../shared/types';
-import { Library, ListMusic, Radio, Music, User, Settings, Plus, Check, X, Download, Loader2 } from 'lucide-react';
+import { Library, ListMusic, Radio, Music, User, Settings, Plus, Check, X, Download, Loader2, Search } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
 export function Sidebar() {
@@ -50,6 +50,7 @@ export function Sidebar() {
     };
 
     const navItems: { view: ViewType; label: string; icon: React.ReactNode }[] = [
+        { view: 'discover', label: 'Discover', icon: <Search size={20} /> },
         { view: 'collection', label: 'Collection', icon: <Library size={20} /> },
         { view: 'artists', label: 'Artists', icon: <User size={20} /> },
         { view: 'playlists', label: 'Playlists', icon: <ListMusic size={20} /> },

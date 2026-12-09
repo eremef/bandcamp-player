@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { networkInterfaces } from 'os';
 import { EventEmitter } from 'events';
+import { performance } from 'perf_hooks';
 import { PlayerService } from './player.service';
 import { ScraperService } from './scraper.service';
 import { PlaylistService } from './playlist.service';
@@ -25,6 +26,9 @@ import type {
     RemoteSecurityMode,
     DesktopQueueHandoffStatus,
 } from '../../shared/types';
+import { DISCOVERY_ALBUM_CAPABILITY, DISCOVERY_ALBUM_TIMEOUT_MS, isDiscoveryAlbumAction } from '../../shared/discovery-album';
+import { DISCOVERY_PREVIEW_CAPABILITY, DISCOVERY_PREVIEW_TIMEOUT_MS } from '../../shared/discovery-preview';
+import { normalizeBandcampAlbumUrl } from '../../shared/discovery-url';
 import { Database } from '../database/database';
 import {
     Shuffle, SkipBack, Play, Pause, SkipForward, Repeat, Repeat1,
@@ -92,6 +96,16 @@ interface DesktopQueueTransferOutcome {
 const QUEUE_TRANSFER_OUTCOME_TTL_MS = 60_000;
 const MAX_QUEUE_TRANSFER_OUTCOMES = 20;
 
+interface DiscoveryPreviewGrantRecord {
+    clientId: string;
+    requestId: string;
+    grantId: string;
+    trackId: string;
+    revision: number;
+    issuedAt: number;
+    timeout: ReturnType<typeof setTimeout>;
+}
+
 interface DesktopQueuePauseLease {
     clientId: string;
     requestId: string;
@@ -138,6 +152,7 @@ export class RemoteControlService extends EventEmitter {
     private queueTransferClients = new Map<string, string>();
     private queueTransferOutcomes = new Map<string, DesktopQueueTransferOutcome>();
     private queuePauseLeases = new Map<string, DesktopQueuePauseLease>();
+    private discoveryPreviewGrants = new Map<string, DiscoveryPreviewGrantRecord>();
     private completedQueuePauses = new Map<string, CompletedDesktopQueuePause>();
     private queueHandoffPauseInProgress = false;
 
@@ -188,7 +203,12 @@ export class RemoteControlService extends EventEmitter {
     }
 
     // Event handlers
-    private handleStateChanged = (state: any) => this.broadcast('state-changed', state);
+    private handleStateChanged = (state: any) => {
+        for (const [key, grant] of this.discoveryPreviewGrants) {
+            if (grant.revision !== state.discoveryPlaybackRevision) this.removeDiscoveryPreviewGrant(key);
+        }
+        this.broadcast('state-changed', state);
+    };
     private handleTrackChanged = (track: any) => this.broadcast('track-changed', track);
     private handleTimeUpdate = (data: any) => this.broadcast('time-update', data);
     private playlistsBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -378,6 +398,7 @@ export class RemoteControlService extends EventEmitter {
             ws.on('close', () => {
                 console.log('[RemoteService] Connection closed');
                 this.releaseQueuePauseLeases(clientId);
+                this.clearDiscoveryPreviewGrantsForClient(clientId);
                 this.clearQueueTransfersForClient(clientId);
                 this.clients.delete(clientId);
                 this.messageWindows.delete(clientId);
@@ -452,6 +473,8 @@ export class RemoteControlService extends EventEmitter {
         if (!this.isRunning) return;
 
         console.log('[RemoteService] Stopping remote control service...');
+
+        for (const key of this.discoveryPreviewGrants.keys()) this.removeDiscoveryPreviewGrant(key);
 
         // Remove listeners
         this.playerService.off('state-changed', this.handleStateChanged);
@@ -1424,6 +1447,18 @@ export class RemoteControlService extends EventEmitter {
                 this.sendToClient(ws, 'album-details', album);
                 break;
             }
+            case 'get-discovery-album':
+                await this.handleDiscoveryAlbumRequest(ws, clientId, payload);
+                break;
+            case 'apply-discovery-album-action':
+                await this.handleDiscoveryAlbumAction(ws, clientId, payload);
+                break;
+            case 'prepare-discovery-preview-pause':
+                this.handleDiscoveryPreviewPrepare(ws, clientId, payload);
+                break;
+            case 'pause-for-discovery-preview':
+                await this.handleDiscoveryPreviewCommit(ws, clientId, payload);
+                break;
             case 'play-track': {
                 this.playerService.markHandoffAction();
                 const track = await this.resolveTrack(payload);
@@ -1620,10 +1655,130 @@ export class RemoteControlService extends EventEmitter {
         }
     }
 
+    private async handleDiscoveryAlbumRequest(ws: WebSocket, clientId: string, payload: any): Promise<void> {
+        if (!this.isValidRequestId(payload?.requestId)) return;
+        const client = this.clients.get(clientId);
+        if (!client?.authenticated || client.ws !== ws) return;
+        const albumUrl = normalizeBandcampAlbumUrl(payload.albumUrl);
+        if (!albumUrl) {
+            this.sendToClient(ws, 'discovery-album-details', { requestId: payload.requestId, status: 'error', code: 'invalid-url' });
+            return;
+        }
+        const result = await this.scraperService.getDiscoveryAlbumDetails(albumUrl, { deadlineAt: Date.now() + DISCOVERY_ALBUM_TIMEOUT_MS });
+        const reply = result.status === 'ok'
+            ? { ...result, album: { ...result.album, bandcampUrl: normalizeBandcampAlbumUrl(result.album.bandcampUrl) ?? albumUrl }, eligibility: this.playerService.getDiscoveryAlbumEligibility(result.album) }
+            : result;
+        if (this.clients.get(clientId)?.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+        this.sendToClient(ws, 'discovery-album-details', { requestId: payload.requestId, ...reply });
+    }
+
+    private async handleDiscoveryAlbumAction(ws: WebSocket, clientId: string, payload: any): Promise<void> {
+        if (!this.isValidRequestId(payload?.requestId)) return;
+        const client = this.clients.get(clientId);
+        if (!client?.authenticated || client.ws !== ws) return;
+        const albumUrl = normalizeBandcampAlbumUrl(payload.albumUrl);
+        if (!albumUrl) {
+            this.sendToClient(ws, 'discovery-album-action-result', { requestId: payload.requestId, status: 'error', code: 'invalid-url' });
+            return;
+        }
+        if (!isDiscoveryAlbumAction(payload.action)) {
+            this.sendToClient(ws, 'discovery-album-action-result', { requestId: payload.requestId, status: 'error', code: 'not-eligible' });
+            return;
+        }
+        const result = await this.playerService.applyDiscoveryAlbumAction(
+            albumUrl,
+            payload.action,
+            Date.now() + DISCOVERY_ALBUM_TIMEOUT_MS,
+        );
+        if (this.clients.get(clientId)?.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+        this.sendToClient(ws, 'discovery-album-action-result', { requestId: payload.requestId, ...result });
+    }
+
+    private handleDiscoveryPreviewPrepare(ws: WebSocket, clientId: string, payload: any): void {
+        if (!this.isValidRequestId(payload?.requestId) || typeof payload?.expectedTrackId !== 'string' ||
+            payload.expectedTrackId.length === 0 || payload.expectedTrackId.length > 256 ||
+            !Number.isSafeInteger(payload?.expectedRevision) || payload.expectedRevision < 0) return;
+        const client = this.clients.get(clientId);
+        if (!client?.authenticated || client.ws !== ws) return;
+        const snapshot = this.playerService.getDiscoveryPlaybackSnapshot();
+        if (!snapshot.trackId || snapshot.trackId !== payload.expectedTrackId || snapshot.revision !== payload.expectedRevision) {
+            this.sendToClient(ws, 'discovery-preview-pause-result', { requestId: payload.requestId, outcome: 'changed' });
+            return;
+        }
+        const grantId = crypto.randomUUID();
+        const key = this.discoveryPreviewGrantKey(clientId, grantId);
+        const record: DiscoveryPreviewGrantRecord = {
+            clientId,
+            requestId: payload.requestId,
+            grantId,
+            trackId: snapshot.trackId,
+            revision: snapshot.revision,
+            issuedAt: performance.now(),
+            timeout: setTimeout(() => this.removeDiscoveryPreviewGrant(key), DISCOVERY_PREVIEW_TIMEOUT_MS),
+        };
+        this.discoveryPreviewGrants.set(key, record);
+        this.sendToClient(ws, 'discovery-preview-pause-grant', { requestId: payload.requestId, grantId });
+    }
+
+    private async handleDiscoveryPreviewCommit(ws: WebSocket, clientId: string, payload: any): Promise<void> {
+        if (!this.isValidRequestId(payload?.requestId) || typeof payload?.grantId !== 'string' ||
+            payload.grantId.length === 0 || payload.grantId.length > 128 ||
+            !Number.isInteger(payload?.remainingMs) || payload.remainingMs <= 0 || payload.remainingMs > DISCOVERY_PREVIEW_TIMEOUT_MS) return;
+        const client = this.clients.get(clientId);
+        if (!client?.authenticated || client.ws !== ws) return;
+        const key = this.discoveryPreviewGrantKey(clientId, payload.grantId);
+        const grant = this.discoveryPreviewGrants.get(key);
+        if (!grant || grant.requestId !== payload.requestId) {
+            this.sendToClient(ws, 'discovery-preview-pause-result', { requestId: payload.requestId, outcome: 'unconfirmed' });
+            return;
+        }
+        const cutoff = grant.issuedAt + payload.remainingMs;
+        const snapshot = this.playerService.getDiscoveryPlaybackSnapshot();
+        if (performance.now() >= cutoff || snapshot.trackId !== grant.trackId || snapshot.revision !== grant.revision) {
+            this.removeDiscoveryPreviewGrant(key);
+            this.sendToClient(ws, 'discovery-preview-pause-result', { requestId: payload.requestId, outcome: 'changed' });
+            return;
+        }
+        this.removeDiscoveryPreviewGrant(key);
+        const remainingBudget = Math.floor(cutoff - performance.now());
+        if (remainingBudget <= 0) {
+            this.sendToClient(ws, 'discovery-preview-pause-result', { requestId: payload.requestId, outcome: 'unconfirmed' });
+            return;
+        }
+        let cutoffTimer: ReturnType<typeof setTimeout> | null = null;
+        const outcome = await Promise.race([
+            this.playerService.pauseForDiscoveryPreview(grant.trackId, grant.revision, remainingBudget),
+            new Promise<'unconfirmed'>(resolve => {
+                cutoffTimer = setTimeout(() => resolve('unconfirmed'), Math.max(1, cutoff - performance.now()));
+            }),
+        ]);
+        if (cutoffTimer) clearTimeout(cutoffTimer);
+        if (this.clients.get(clientId)?.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+        this.sendToClient(ws, 'discovery-preview-pause-result', { requestId: payload.requestId, outcome });
+    }
+
+    private discoveryPreviewGrantKey(clientId: string, grantId: string): string {
+        return `${clientId}:${grantId}`;
+    }
+
+    private removeDiscoveryPreviewGrant(key: string): void {
+        const grant = this.discoveryPreviewGrants.get(key);
+        if (!grant) return;
+        clearTimeout(grant.timeout);
+        this.discoveryPreviewGrants.delete(key);
+    }
+
+    private clearDiscoveryPreviewGrantsForClient(clientId: string): void {
+        for (const [key, grant] of this.discoveryPreviewGrants) {
+            if (grant.clientId === clientId) this.removeDiscoveryPreviewGrant(key);
+        }
+    }
+
     private sendQueueHandoffCapabilities(ws: WebSocket): void {
         this.sendToClient(ws, 'capabilities', {
-            capabilities: ['queue-handoff-v1', 'queue-handoff-status-v1'],
+            capabilities: ['queue-handoff-v1', 'queue-handoff-status-v1', DISCOVERY_ALBUM_CAPABILITY, DISCOVERY_PREVIEW_CAPABILITY],
             queueHandoffStatus: this.getQueueHandoffStatus(),
+            discoveryPlaybackRevision: this.playerService.getDiscoveryPlaybackSnapshot().revision,
         });
     }
 

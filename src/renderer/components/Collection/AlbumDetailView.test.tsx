@@ -247,4 +247,5 @@ describe("AlbumDetailView", () => {
       expect(screen.getByText("Track 1")).toBeInTheDocument();
     });
   });
+
 });

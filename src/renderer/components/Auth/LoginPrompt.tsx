@@ -1,8 +1,8 @@
 import { useStore } from '../../store/store';
-import { Music, Download, Radio, Headphones, ArrowRight } from 'lucide-react';
+import { Music, Download, Radio, Headphones, ArrowRight, Search } from 'lucide-react';
 import styles from './LoginPrompt.module.css';
 
-export function LoginPrompt() {
+export function LoginPrompt({ onDiscover }: { onDiscover?: () => void }) {
     const { login } = useStore();
 
     return (
@@ -57,6 +57,10 @@ export function LoginPrompt() {
                 <p className={styles.note}>
                     You&apos;ll be redirected to Bandcamp to sign in securely
                 </p>
+                {onDiscover && <button className={styles.loginButton} onClick={onDiscover}>
+                    <span>Browse Bandcamp without signing in</span>
+                    <Search size={20} />
+                </button>}
             </div>
 
             {/* Background decoration */}

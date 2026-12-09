@@ -25,7 +25,10 @@ test.describe('Web Remote Connectivity', () => {
         await expect(window.getByText('Scan with the mobile app to pair.', { exact: false })).toBeVisible({ timeout: 15000 });
         await expect(window.locator('canvas')).toBeVisible();
 
-        await window.getByText("Can't scan? Enter details manually").click();
+        await window.getByText("Can't scan? Copy a pairing code").click();
+        await expect(window.getByText('Mobile pairing code', { exact: true })).toBeVisible();
+        await expect(window.locator('code').first()).not.toBeEmpty();
+        await window.getByText('Connect a browser instead', { exact: true }).click();
 
         const url = window.getByText(/^https:\/\//);
         await expect(url).toBeVisible();
@@ -33,7 +36,6 @@ test.describe('Web Remote Connectivity', () => {
         expect(urlValue.protocol).toBe('https:');
         expect(Number(urlValue.port)).toBeGreaterThan(0);
 
-        await expect(window.getByText('Pairing code', { exact: true })).toBeVisible({ timeout: 15000 });
-        await expect(window.locator('code').first()).not.toBeEmpty();
+        await expect(window.getByText('Browser address', { exact: true })).toBeVisible({ timeout: 15000 });
     });
 });

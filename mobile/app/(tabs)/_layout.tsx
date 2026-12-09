@@ -1,13 +1,13 @@
 import { Tabs } from 'expo-router';
-import { Disc3, Library, ListMusic, Radio, ListOrdered, User, WifiOff } from 'lucide-react-native';
+import { Disc3, Library, ListMusic, Radio, ListOrdered, User, WifiOff, Compass } from 'lucide-react-native';
 import { useStore } from '../../store';
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Platform, View, Text } from 'react-native';
 import { useTheme } from '../../theme';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
-const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'queue'] as const;
+const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'queue', 'discovery'] as const;
 
 export default function TabLayout() {
     const connectionStatus = useStore((state) => state.connectionStatus);
@@ -18,6 +18,7 @@ export default function TabLayout() {
     const insets = useSafeAreaInsets();
 
     const colors = useTheme();
+    const router = useRouter();
 
     const isConnected = connectionStatus === 'connected';
     const isStandaloneAuth = mode === 'standalone' && auth.isAuthenticated;
@@ -110,6 +111,19 @@ export default function TabLayout() {
                     options={{
                         title: 'Queue',
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListOrdered color={color} size={size} />,
+                    }}
+                />
+                <Tabs.Screen
+                    name="discovery"
+                    listeners={{
+                        tabPress: (event) => {
+                            event.preventDefault();
+                            router.push('/discover');
+                        },
+                    }}
+                    options={{
+                        title: 'Discover',
+                        tabBarIcon: ({ color, size }: { color: any; size: number }) => <Compass color={color} size={size} />,
                     }}
                 />
             </Tabs>

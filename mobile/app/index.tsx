@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Switch, Alert, Keyboard, KeyboardAvoidingView, Platform } from 'react-native';
 import { useStore } from '../store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Wifi, AlertCircle, Globe, LogIn, Camera } from 'lucide-react-native';
+import { Wifi, AlertCircle, Globe, LogIn, Camera, Compass } from 'lucide-react-native';
 import { useTheme } from '../theme';
 import { useRouter } from 'expo-router';
 import { webSocketService } from '../services/WebSocketService';
@@ -210,6 +210,15 @@ export default function ConnectScreen() {
                                         ? `Logged in as ${auth.user?.displayName || auth.user?.username}`
                                         : 'Play your collection directly')}
                             </Text>
+
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                onPress={() => router.push('/discover')}
+                                style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 11, paddingHorizontal: 16, marginTop: 16, borderRadius: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
+                            >
+                                <Compass size={18} color={colors.accent} />
+                                <Text style={{ color: colors.text, fontWeight: '700' }}>Discover Bandcamp</Text>
+                            </TouchableOpacity>
 
                             {/* Mode Selector - Now below title for better visibility */}
                             <View style={[styles.modeContainer, { backgroundColor: colors.input, borderRadius: 16, padding: 4 }]}>

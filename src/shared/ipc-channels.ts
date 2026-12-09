@@ -239,6 +239,21 @@ export const CAST_CHANNELS = {
   ON_STATUS_CHANGED: "cast:on-status-changed",
 } as const;
 
+export const DISCOVERY_CHANNELS = {
+  CREATE_BROWSER: "discovery:create-browser",
+  SET_BOUNDS: "discovery:set-bounds",
+  SET_THEME: "discovery:set-theme",
+  NAVIGATE: "discovery:navigate",
+  BACK: "discovery:back",
+  FORWARD: "discovery:forward",
+  RELOAD: "discovery:reload",
+  DESTROY_BROWSER: "discovery:destroy-browser",
+  OPEN_EXTERNAL: "discovery:open-external",
+  STOP_PREVIEW: "discovery:stop-preview",
+  ON_BROWSER_STATE: "discovery:on-browser-state",
+  ON_PREVIEW_AUDIO: "discovery:on-preview-audio",
+} as const;
+
 // ============================================================================
 // All Channels (for type inference)
 // ============================================================================
@@ -258,6 +273,7 @@ export const IPC_CHANNELS = {
   ...SYSTEM_CHANNELS,
   ...UPDATE_CHANNELS,
   ...CAST_CHANNELS,
+  ...DISCOVERY_CHANNELS,
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];

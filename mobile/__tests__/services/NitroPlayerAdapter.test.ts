@@ -347,6 +347,28 @@ describe('NitroPlayerAdapter', () => {
         expect(serviceEvents.some((nativeEvent) => nativeEvent.type === event.RemoteSeek)).toBe(false);
     });
 
+    it('keeps native readback authoritative after an optimistic adapter pause', async () => {
+        await adapter.setMediaItems([createItem('queue-preview')], 0);
+        await adapter.play();
+        playerMock.TrackPlayer.getState.mockResolvedValue({
+            currentTrack: createNitroTrack('queue-preview'),
+            currentPosition: 18.5,
+            totalDuration: 90,
+            currentState: 'playing',
+            currentPlaylistId: 'mock-playlist-id-1',
+            currentIndex: 0,
+            currentPlayingType: 'streaming',
+        });
+
+        await adapter.pause();
+
+        expect(adapter.isPlaying()).toBe(false);
+        await expect(adapter.getNativePlayerState()).resolves.toMatchObject({
+            currentState: 'playing',
+            currentPosition: 18.5,
+        });
+    });
+
     it('updates the cached queue and Nitro metadata for a replaced item', async () => {
         await adapter.setMediaItems([createItem('queue-a')], 0);
         const replacement = { ...createItem('queue-a', 'file:///cached-a.mp3'), title: 'Cached title' };

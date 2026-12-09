@@ -16,6 +16,7 @@ jest.mock('../services/NitroPlayerAdapter', () => ({
         clear: jest.fn().mockResolvedValue(undefined),
         seekTo: jest.fn().mockResolvedValue(undefined),
         getPlaybackState: jest.fn().mockReturnValue('idle'),
+        getNativePlayerState: jest.fn().mockResolvedValue({ currentState: 'paused', currentPosition: 0, currentTrack: null }),
         getQueue: jest.fn().mockReturnValue([]),
         getActiveMediaItemIndex: jest.fn().mockReturnValue(null),
         setMediaItem: jest.fn().mockResolvedValue(undefined),
@@ -354,6 +355,92 @@ describe('MobilePlayerService', () => {
     });
 
     describe('playback controls', () => {
+        it('confirms a Discovery preview pause from native readback and preserves the exact position', async () => {
+            const track = { id: 'track-1', streamUrl: 'https://audio.example/track.mp3' };
+            setMutableStoreState({
+                mode: 'standalone',
+                currentTrack: track,
+                currentTime: 11,
+                isPlaying: true,
+                userIntendedPause: false,
+                queue: { items: [{ id: 'queue-1', track }], currentIndex: 0 },
+                saveQueue: jest.fn(),
+            });
+            (TrackPlayer.getProgress as jest.Mock).mockReturnValue({ position: 11, duration: 80, buffered: 11 });
+            (TrackPlayer.getNativePlayerState as jest.Mock)
+                .mockResolvedValueOnce({ currentState: 'playing', currentPosition: 11.25, currentTrack: { id: 'track-1' } })
+                .mockResolvedValueOnce({ currentState: 'paused', currentPosition: 11.3, currentTrack: { id: 'track-1' } });
+
+            await expect(mobilePlayerService.pauseForDiscoveryPreview('track-1')).resolves.toBe('paused');
+
+            expect(TrackPlayer.pause).toHaveBeenCalledTimes(1);
+            expect(useStore.getState()).toMatchObject({ isPlaying: false, userIntendedPause: true, currentTime: 11.3 });
+            expect(useStore.getState().queue).toEqual({ items: [{ id: 'queue-1', track }], currentIndex: 0 });
+        });
+
+        it('clears audio-focus resume intent with an explicit native pause and leaves resume to the listener', async () => {
+            const track = { id: 'track-focus', streamUrl: 'https://audio.example/focus.mp3' };
+            const queue = { items: [{ id: 'queue-focus', track }], currentIndex: 0 };
+            setMutableStoreState({
+                mode: 'standalone',
+                currentTrack: track,
+                currentTime: 35,
+                isPlaying: true,
+                userIntendedPause: false,
+                queue,
+                saveQueue: jest.fn(),
+            });
+            (TrackPlayer.getProgress as jest.Mock).mockReturnValue({ position: 35, duration: 90, buffered: 35 });
+            (TrackPlayer.getNativePlayerState as jest.Mock)
+                .mockResolvedValueOnce({ currentState: 'paused', currentPosition: 35.25, currentTrack: { id: track.id } })
+                .mockResolvedValueOnce({ currentState: 'playing', currentPosition: 35.4, currentTrack: { id: track.id } })
+                .mockResolvedValueOnce({ currentState: 'paused', currentPosition: 35.5, currentTrack: { id: track.id } });
+
+            await expect(mobilePlayerService.pauseForDiscoveryPreview(track.id)).resolves.toBe('paused');
+
+            expect(TrackPlayer.pause).toHaveBeenCalledTimes(1);
+            expect(TrackPlayer.play).not.toHaveBeenCalled();
+            expect(useStore.getState()).toMatchObject({
+                isPlaying: false,
+                userIntendedPause: true,
+                currentTime: 35.5,
+                queue,
+            });
+        });
+
+        it('returns unconfirmed when native readback stays playing after optimistic pause intent', async () => {
+            jest.useFakeTimers();
+            try {
+                const track = { id: 'track-unconfirmed', streamUrl: 'https://audio.example/unconfirmed.mp3' };
+                const queue = { items: [{ id: 'queue-unconfirmed', track }], currentIndex: 0 };
+                setMutableStoreState({
+                    mode: 'standalone',
+                    currentTrack: track,
+                    currentTime: 12,
+                    isPlaying: true,
+                    userIntendedPause: false,
+                    queue,
+                    saveQueue: jest.fn(),
+                });
+                (TrackPlayer.getProgress as jest.Mock).mockReturnValue({ position: 12, duration: 90, buffered: 12 });
+                (TrackPlayer.getNativePlayerState as jest.Mock).mockResolvedValue({
+                    currentState: 'playing',
+                    currentPosition: 12,
+                    currentTrack: { id: track.id },
+                });
+
+                const pending = mobilePlayerService.pauseForDiscoveryPreview(track.id);
+                await jest.advanceTimersByTimeAsync(3_000);
+
+                await expect(pending).resolves.toBe('unconfirmed');
+                expect(TrackPlayer.pause).toHaveBeenCalledTimes(1);
+                expect(TrackPlayer.play).not.toHaveBeenCalled();
+                expect(useStore.getState()).toMatchObject({ isPlaying: false, userIntendedPause: true, queue });
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
         it('should pause playback', async () => {
             await mobilePlayerService.pause();
             expect(TrackPlayer.pause).toHaveBeenCalled();
