@@ -319,7 +319,9 @@ describe('MobilePlayerService', () => {
 
             expect(TrackPlayer.destroy).toHaveBeenCalledTimes(1);
             expect(TrackPlayer.setVolume).toHaveBeenCalledWith(0);
-            expect(addTrack).toHaveBeenCalledWith(track, '192.168.1.20', state.queue.items, 0);
+            expect(addTrack).toHaveBeenCalledWith(track, '192.168.1.20', state.queue.items, 0, expect.any(Function));
+            const getStoreDuration = (addTrack as jest.Mock).mock.calls[0][4] as () => number;
+            expect(getStoreDuration()).toBe(state.duration);
             expect(TrackPlayer.seekTo).toHaveBeenCalledWith(45);
             expect(TrackPlayer.pause).toHaveBeenCalled();
             expect(TrackPlayer.play).not.toHaveBeenCalled();

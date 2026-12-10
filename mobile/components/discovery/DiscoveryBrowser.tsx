@@ -200,6 +200,18 @@ function isSameBandcampSite(left: string, right: string): boolean {
     }
 }
 
+function isExpectedBandcampRedirect(url: string, requestedUrl: string): boolean {
+    if (!isSameBandcampSite(url, requestedUrl)) return false;
+    try {
+        const getPath = (value: string) => new URL(value).pathname.replace(/\/+$/u, '') || '/';
+        const requestedPath = getPath(requestedUrl);
+        const redirectedPath = getPath(url);
+        return redirectedPath === requestedPath || (requestedPath === '/' && redirectedPath === '/music');
+    } catch {
+        return false;
+    }
+}
+
 function getPageThemeCss(url: string, theme: DiscoveryPageTheme): string {
     return isBandcampSearchUrl(url)
         ? getDiscoverySearchThemeCss(theme) + MOBILE_SEARCH_FILTER_CSS
@@ -299,7 +311,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
     const isExpectedPendingNavigationUrl = useCallback((url: string) => {
         if (!isBandcampBrowseUrl(url)) return false;
         if (areNavigationUrlsEqual(url, attemptedUrl.current)) return true;
-        if (!pendingNavigation.current || !isSameBandcampSite(url, attemptedUrl.current)) return false;
+        if (!pendingNavigation.current || !isExpectedBandcampRedirect(url, attemptedUrl.current)) return false;
         if (committedUrlRef.current && areNavigationUrlsEqual(url, committedUrlRef.current)) return false;
         attemptedUrl.current = url;
         return true;

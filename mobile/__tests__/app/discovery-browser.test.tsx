@@ -144,6 +144,25 @@ describe('DiscoveryBrowser', () => {
         expect(failure).not.toHaveBeenCalledWith(stale);
     });
 
+    it('accepts a same-site redirect from an artist root to its music page', async () => {
+        const destinationChange = jest.fn();
+        const { getByTestId } = await render(
+            <DiscoveryBrowser
+                initialUrl="https://bandcamp.com/discover"
+                visitId="visit-redirect"
+                onDestinationChange={destinationChange}
+            />,
+        );
+        const webview = getByTestId('discovery-webview');
+
+        expect(webview.props.onShouldStartLoadWithRequest({ url: 'https://fixture.bandcamp.com/', isTopFrame: true })).toBe(true);
+        await act(async () => {
+            webview.props.onNavigationStateChange({ url: 'https://fixture.bandcamp.com/music', canGoBack: true, loading: false });
+        });
+
+        expect(destinationChange).toHaveBeenCalledWith('https://fixture.bandcamp.com/music');
+    });
+
     it('resets navigation state on re-entry and ignores a commit from the previous WebView generation', async () => {
         const anchor = 'https://bandcamp.com/search?q=ambient';
         const ref = React.createRef<DiscoveryBrowserHandle>();
