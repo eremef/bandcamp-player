@@ -160,6 +160,7 @@ button:focus-visible {
 .previewStatus {
     flex: 1 1 100%;
     min-inline-size: 0;
+    justify-content: center;
     min-height: 1.8rem;
     gap: 0.65rem;
     flex-wrap: wrap;

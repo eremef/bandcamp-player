@@ -1,7 +1,7 @@
 import { WebContentsView, type BrowserWindow, type Rectangle } from 'electron';
 import { randomUUID } from 'crypto';
 import { BANDCAMP_DISCOVER_URL, isBandcampBrowseUrl } from '../../shared/discovery-url';
-import { getDiscoverySearchThemeCss, type DiscoveryPageTheme } from '../../shared/discovery-theme';
+import { getDiscoveryArtistSiteThemeCss, getDiscoverySearchThemeCss, type DiscoveryPageTheme } from '../../shared/discovery-theme';
 import { getBandcampAccountSession } from './bandcamp-session';
 
 export interface DiscoveryBrowserState {
@@ -94,8 +94,8 @@ export class DiscoveryBrowserService {
     private committedUrl: string | null = null;
     private pendingNavigationUrl: string | null = null;
     private pageTheme: DiscoveryPageTheme | null = null;
-    private searchThemeCssKey: string | null = null;
-    private searchThemeRevision = 0;
+    private pageThemeCssKey: string | null = null;
+    private pageThemeRevision = 0;
     private error: string | null = null;
     private documentGeneration = 0;
     private activeMediaEpisodes = new Set<string>();
@@ -161,8 +161,14 @@ export class DiscoveryBrowserService {
             this.currentUrl = url;
             this.committedUrl = url;
             this.publish();
-            if (this.isBandcampSearchUrl(url)) void this.applySearchTheme();
-            else void this.clearSearchTheme();
+            if (this.isBandcampThemedUrl(url)) void this.applyPageTheme();
+            else {
+                void this.clearPageTheme().then(() => {
+                    if (!this.destroyed && !this.view.webContents.isDestroyed() && !this.isBandcampThemedUrl(this.view.webContents.getURL())) {
+                        this.view.setVisible?.(true);
+                    }
+                });
+            }
         });
         this.view.webContents.on('did-start-loading', () => this.publish());
         this.view.webContents.on('did-stop-loading', () => this.publish());
@@ -173,11 +179,14 @@ export class DiscoveryBrowserService {
             if (!isInPlace) {
                 this.documentGeneration += 1;
                 this.endActiveMediaEpisodes();
-                void this.clearSearchTheme();
+                this.view.setVisible?.(!this.isBandcampThemedUrl(url));
+                void this.clearPageTheme();
+            } else if (this.isBandcampThemedUrl(url)) {
+                this.view.setVisible?.(false);
             }
         });
         this.view.webContents.on('dom-ready', () => {
-            void this.applySearchTheme();
+            void this.applyPageTheme();
         });
         this.view.webContents.on('did-finish-load', () => {
             void this.view.webContents.executeJavaScript(INSTALL_MEDIA_OBSERVER, true).catch(() => undefined);
@@ -186,6 +195,7 @@ export class DiscoveryBrowserService {
             if (!isMainFrame || errorCode === -3) return;
             if (this.pendingNavigationUrl && validatedURL !== this.pendingNavigationUrl) return;
             this.pendingNavigationUrl = null;
+            this.view.setVisible?.(true);
             if (isBandcampBrowseUrl(validatedURL)) this.currentUrl = validatedURL;
             this.error = 'Bandcamp could not load this page.';
             this.publish();
@@ -213,7 +223,10 @@ export class DiscoveryBrowserService {
     async setTheme(theme: DiscoveryPageTheme): Promise<boolean> {
         if (this.destroyed || this.view.webContents.isDestroyed()) return false;
         this.pageTheme = theme;
-        return this.applySearchTheme();
+        if (this.isBandcampThemedUrl(this.view.webContents.getURL())) {
+            this.view.setVisible?.(false);
+        }
+        return this.applyPageTheme();
     }
 
     setBounds(bounds: Rectangle): void {
@@ -233,8 +246,10 @@ export class DiscoveryBrowserService {
         this.error = null;
         this.currentUrl = url;
         this.pendingNavigationUrl = url;
+        this.view.setVisible?.(!this.isBandcampThemedUrl(url));
         void this.view.webContents.loadURL(url).catch(() => {
             if (this.destroyed || this.view.webContents.isDestroyed() || this.currentUrl !== url || this.error !== null) return;
+            this.view.setVisible?.(true);
             this.error = 'Bandcamp could not load this page.';
             this.publish();
         });
@@ -301,6 +316,7 @@ export class DiscoveryBrowserService {
     }
 
     private isBandcampSearchUrl(value: string): boolean {
+        if (!isBandcampBrowseUrl(value)) return false;
         try {
             const url = new URL(value);
             return ['bandcamp.com', 'www.bandcamp.com'].includes(url.hostname.toLowerCase()) && url.pathname.replace(/\/$/u, '') === '/search';
@@ -309,32 +325,58 @@ export class DiscoveryBrowserService {
         }
     }
 
-    private async clearSearchTheme(): Promise<void> {
-        this.searchThemeRevision += 1;
-        const key = this.searchThemeCssKey;
-        this.searchThemeCssKey = null;
+    private isBandcampArtistSiteUrl(value: string): boolean {
+        if (!isBandcampBrowseUrl(value)) return false;
+        try {
+            const hostname = new URL(value).hostname.toLowerCase();
+            return hostname.endsWith('.bandcamp.com') && hostname !== 'www.bandcamp.com';
+        } catch {
+            return false;
+        }
+    }
+
+    private isBandcampThemedUrl(value: string): boolean {
+        return this.isBandcampSearchUrl(value) || this.isBandcampArtistSiteUrl(value);
+    }
+
+    private async clearPageTheme(): Promise<void> {
+        this.pageThemeRevision += 1;
+        const key = this.pageThemeCssKey;
+        this.pageThemeCssKey = null;
         if (key && !this.view.webContents.isDestroyed()) {
             await this.view.webContents.removeInsertedCSS(key).catch(() => undefined);
         }
     }
 
-    private async applySearchTheme(): Promise<boolean> {
-        const revision = ++this.searchThemeRevision;
-        const previousKey = this.searchThemeCssKey;
-        this.searchThemeCssKey = null;
+    private async applyPageTheme(): Promise<boolean> {
+        const revision = ++this.pageThemeRevision;
+        const previousKey = this.pageThemeCssKey;
+        this.pageThemeCssKey = null;
         if (previousKey && !this.view.webContents.isDestroyed()) {
             await this.view.webContents.removeInsertedCSS(previousKey).catch(() => undefined);
         }
-        if (revision !== this.searchThemeRevision || this.destroyed || this.view.webContents.isDestroyed()) return false;
-        if (!this.pageTheme || !this.isBandcampSearchUrl(this.view.webContents.getURL())) return true;
+        if (revision !== this.pageThemeRevision || this.destroyed || this.view.webContents.isDestroyed()) return false;
+        const currentUrl = this.view.webContents.getURL();
+        if (!this.isBandcampThemedUrl(currentUrl)) {
+            this.view.setVisible?.(true);
+            return true;
+        }
+        if (!this.pageTheme) return true;
 
-        const key = await this.view.webContents.insertCSS(getDiscoverySearchThemeCss(this.pageTheme)).catch(() => null);
-        if (!key) return false;
-        if (revision !== this.searchThemeRevision || this.destroyed || this.view.webContents.isDestroyed()) {
+        const css = this.isBandcampSearchUrl(currentUrl)
+            ? getDiscoverySearchThemeCss(this.pageTheme)
+            : getDiscoveryArtistSiteThemeCss(this.pageTheme);
+        const key = await this.view.webContents.insertCSS(css).catch(() => null);
+        if (!key) {
+            this.view.setVisible?.(true);
+            return false;
+        }
+        if (revision !== this.pageThemeRevision || this.destroyed || this.view.webContents.isDestroyed()) {
             await this.view.webContents.removeInsertedCSS(key).catch(() => undefined);
             return false;
         }
-        this.searchThemeCssKey = key;
+        this.pageThemeCssKey = key;
+        this.view.setVisible?.(true);
         return true;
     }
 

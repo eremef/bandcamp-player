@@ -152,3 +152,112 @@ menu-bar {
 }
 `;
 }
+
+export function getDiscoveryArtistSiteThemeCss(theme: DiscoveryPageTheme): string {
+    const logoVisibility = theme.colorScheme === 'light'
+        ? { aqua: 'block', white: 'none' }
+        : { aqua: 'none', white: 'block' };
+
+    return `${getDiscoverySearchThemeCss(theme)}
+
+#menubar-wrapper,
+#menubar-vm,
+#menubar,
+.menubar-outer {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface) !important;
+    background-image: none !important;
+    border-color: var(--beta-search-border) !important;
+}
+
+#menubar a,
+#menubar button,
+#menubar .menubar-search-icon svg,
+#menubar .search-spinner {
+    color: var(--beta-search-text) !important;
+    fill: var(--beta-search-text) !important;
+}
+
+#menubar input.search-bar {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface-raised) !important;
+    border-color: var(--beta-search-border) !important;
+}
+
+#menubar .bclogo.aqua {
+    display: ${logoVisibility.aqua} !important;
+}
+
+#menubar .bclogo.white {
+    display: ${logoVisibility.white} !important;
+}
+
+#pgBd,
+#recommendations_container {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-background) !important;
+    background-image: none !important;
+}
+
+#pgBd h1,
+#pgBd h2,
+#pgBd h3,
+#pgBd h4,
+#pgBd p,
+#pgBd td,
+#pgBd div,
+#pgBd span,
+#pgBd li,
+#pgBd .primaryText,
+#recommendations_container div,
+#recommendations_container span,
+#recommendations_container p {
+    color: var(--beta-search-text) !important;
+}
+
+#pgBd .secondaryText,
+#pgBd .secondaryText *,
+#pgBd .tralbum-credits,
+#pgBd .tralbum-tags,
+#recommendations_container .secondaryText {
+    color: var(--beta-search-muted-text) !important;
+}
+
+#pgBd a,
+#pgBd a *,
+#pgBd button,
+#pgBd .buy-link,
+#pgBd .compound-button,
+#recommendations_container a,
+#recommendations_container a * {
+    color: var(--beta-search-link) !important;
+}
+
+#pgBd .follow-unfollow {
+    background-color: transparent !important;
+    border-color: var(--beta-search-border-strong) !important;
+}
+
+#pgBd .track_row_view:hover,
+#pgBd .track_row_view.current_track {
+    background-color: var(--beta-search-surface-raised) !important;
+}
+
+#pgBd .progbar_empty {
+    background-color: var(--beta-search-surface-raised) !important;
+    border-color: var(--beta-search-border-strong) !important;
+}
+
+#pgBd .progbar_fill {
+    background-color: var(--beta-search-muted-text) !important;
+}
+
+#pgBd input,
+#pgBd textarea,
+#pgBd select {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface-raised) !important;
+    border-color: var(--beta-search-border-strong) !important;
+}
+`;
+}
