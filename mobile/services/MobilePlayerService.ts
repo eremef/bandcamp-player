@@ -437,7 +437,13 @@ class MobilePlayerService {
             if (mode === 'remote') {
                 if (track) {
                     const queuedItemIds = latestStore.queue.items.map(item => item.id);
-                    await addTrack(track, latestStore.hostIp, latestStore.queue.items, latestStore.queue.currentIndex);
+                    await addTrack(
+                        track,
+                        latestStore.hostIp,
+                        latestStore.queue.items,
+                        latestStore.queue.currentIndex,
+                        () => useStore.getState().duration,
+                    );
                     const currentStore = useStore.getState();
                     const currentTrackId = currentStore.currentTrack?.id ||
                         currentStore.queue.items[currentStore.queue.currentIndex]?.track.id;

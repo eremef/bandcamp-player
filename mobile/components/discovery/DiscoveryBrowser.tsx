@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import { findNodeHandle, View } from 'react-native';
 import { WebView, type WebViewNavigation, type WebViewProps } from 'react-native-webview';
 import { isBandcampBrowseUrl } from '@shared/discovery-url';
-import { getDiscoverySearchThemeCss, isDiscoveryPageTheme, type DiscoveryPageTheme } from '@shared/discovery-theme';
+import { getDiscoveryArtistSiteThemeCss, getDiscoverySearchThemeCss, isDiscoveryPageTheme, type DiscoveryPageTheme } from '@shared/discovery-theme';
 import DiscoveryMedia, { type DiscoveryPreviewObservation } from '../../modules/discovery-media';
 
 const MOBILE_SEARCH_THEME_STYLE_ID = '__beta_player_mobile_search_theme__';
@@ -25,6 +25,126 @@ const MOBILE_SEARCH_FILTER_CSS = `
 }
 `;
 
+const MOBILE_ARTIST_SITE_THEME_CSS = `
+#customHeaderWrapper,
+.band-navbar-wrapper,
+#band-navbar,
+#bio-container,
+#band-name-location,
+#pgBd .label-band-selector-container,
+#pgBd .leftMiddleColumns,
+#pgBd .rightColumn,
+#pgBd .label-band-selector .bands-menu,
+#pgBd .label-band-selector .bands-menu .menu-artistpic,
+#pgBd .label-band-selector .tabs,
+#pgBd .label-band-selector .tabs > li {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface) !important;
+    border-color: var(--beta-search-border) !important;
+    background-image: none !important;
+}
+
+#band-navbar a,
+#band-navbar a * {
+    color: var(--beta-search-link) !important;
+}
+
+#band-navbar a.active,
+#band-navbar a:hover {
+    color: var(--beta-search-accent) !important;
+    border-color: var(--beta-search-accent) !important;
+}
+
+#bio-container #band-name-location .title {
+    color: var(--beta-search-text) !important;
+}
+
+#bio-container #band-name-location .location,
+#bio-container .secondaryText {
+    color: var(--beta-search-muted-text) !important;
+}
+
+#bio-container #following-actions button,
+#bio-container .follow-unfollow {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface-raised) !important;
+    border-color: var(--beta-search-border-strong) !important;
+}
+
+#menubar .show-hide-onscroll.fixed-show {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface) !important;
+    border-color: var(--beta-search-border) !important;
+    background-image: none !important;
+}
+
+#menubar svg use {
+    fill: var(--beta-search-text) !important;
+    stroke: var(--beta-search-text) !important;
+}
+
+#p-tralbum-page,
+#p-tralbum-page .page-wrapper {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-background) !important;
+    background-image: none !important;
+}
+
+#p-tralbum-page *,
+#p-tralbum-page *::before,
+#p-tralbum-page *::after {
+    color: var(--beta-search-text) !important;
+}
+
+#p-tralbum-page .secondaryText,
+#p-tralbum-page .location,
+#p-tralbum-page .tralbum-metadata,
+#p-tralbum-page .attribution,
+#p-tralbum-page .tralbum-credits,
+#p-tralbum-page .tralbum-tags {
+    color: var(--beta-search-muted-text) !important;
+}
+
+#p-tralbum-page a,
+#p-tralbum-page a * {
+    color: var(--beta-search-link) !important;
+}
+
+#p-tralbum-page .carousel,
+#p-tralbum-page h2.sticky,
+#p-tralbum-page #artist-profile,
+#p-tralbum-page #recommendations-footer,
+#p-tralbum-page #sticky-player,
+#p-tralbum-page .recommended-album-innards,
+#p-tralbum-page .recommended-album-footer {
+    color: var(--beta-search-text) !important;
+    background-color: var(--beta-search-surface) !important;
+    border-color: var(--beta-search-border) !important;
+    background-image: none !important;
+}
+
+#p-tralbum-page .expando-moreless,
+#p-tralbum-page .expando-btn {
+    color: var(--beta-search-link) !important;
+    background-color: var(--beta-search-surface-raised) !important;
+    border-color: var(--beta-search-border-strong) !important;
+}
+
+#p-tralbum-page .purchase-btn {
+    color: var(--beta-search-text-on-accent) !important;
+    background-color: var(--beta-search-accent) !important;
+    border-color: var(--beta-search-accent) !important;
+}
+
+#p-tralbum-page .share-icon use,
+#p-tralbum-page .goto-icon use,
+#p-tralbum-page .item-icon use,
+#p-tralbum-page .check-icon use {
+    fill: var(--beta-search-muted-text) !important;
+    stroke: var(--beta-search-muted-text) !important;
+}
+`;
+
 function isBandcampSearchUrl(value: string): boolean {
     if (!isBandcampBrowseUrl(value)) return false;
     try {
@@ -36,20 +156,91 @@ function isBandcampSearchUrl(value: string): boolean {
     }
 }
 
-function getSearchThemeScript(theme: DiscoveryPageTheme): string {
-    const css = JSON.stringify(`${getDiscoverySearchThemeCss(theme)}${MOBILE_SEARCH_FILTER_CSS}`);
+function isBandcampArtistSiteUrl(value: string): boolean {
+    if (!isBandcampBrowseUrl(value)) return false;
+    try {
+        const hostname = new URL(value).hostname.toLowerCase();
+        return hostname.endsWith('.bandcamp.com') && hostname !== 'www.bandcamp.com';
+    } catch {
+        return false;
+    }
+}
+
+function isBandcampThemedUrl(value: string): boolean {
+    return isBandcampSearchUrl(value) || isBandcampArtistSiteUrl(value);
+}
+
+function normalizeNavigationUrl(value: string): string | null {
+    if (!isBandcampBrowseUrl(value)) return null;
+    try {
+        const url = new URL(value);
+        url.hash = '';
+        url.pathname = url.pathname.replace(/\/+$/u, '') || '/';
+        return url.href;
+    } catch {
+        return null;
+    }
+}
+
+function areNavigationUrlsEqual(left: string, right: string): boolean {
+    const normalizedLeft = normalizeNavigationUrl(left);
+    return normalizedLeft !== null && normalizedLeft === normalizeNavigationUrl(right);
+}
+
+function isSameBandcampSite(left: string, right: string): boolean {
+    if (!isBandcampBrowseUrl(left) || !isBandcampBrowseUrl(right)) return false;
+    try {
+        const getSiteHost = (value: string) => {
+            const hostname = new URL(value).hostname.toLowerCase();
+            return hostname === 'www.bandcamp.com' ? 'bandcamp.com' : hostname;
+        };
+        return getSiteHost(left) === getSiteHost(right);
+    } catch {
+        return false;
+    }
+}
+
+function getPageThemeCss(url: string, theme: DiscoveryPageTheme): string {
+    return isBandcampSearchUrl(url)
+        ? getDiscoverySearchThemeCss(theme) + MOBILE_SEARCH_FILTER_CSS
+        : getDiscoveryArtistSiteThemeCss(theme) + MOBILE_ARTIST_SITE_THEME_CSS;
+}
+
+function getPageThemeScript(url: string, theme: DiscoveryPageTheme): string {
+    const css = JSON.stringify(getPageThemeCss(url, theme));
     const styleId = JSON.stringify(MOBILE_SEARCH_THEME_STYLE_ID);
-    return `(() => {
-        const styleId = ${styleId};
-        let style = document.getElementById(styleId);
-        if (!style) {
-            style = document.createElement('style');
-            style.id = styleId;
-            (document.head || document.documentElement).appendChild(style);
-        }
-        style.textContent = ${css};
-        return true;
-    })(); true;`;
+    return "(() => {"
+        + " const styleId = " + styleId + ";"
+        + " let style = document.getElementById(styleId);"
+        + " if (!style) {"
+        + " style = document.createElement('style');"
+        + " style.id = styleId;"
+        + " (document.head || document.documentElement).appendChild(style);"
+        + " }"
+        + " style.textContent = " + css + ";"
+        + " return true;"
+        + "})(); true;";
+}
+
+function getPageThemeBeforeContentLoadedScript(theme: DiscoveryPageTheme): string {
+    const searchCss = JSON.stringify(getDiscoverySearchThemeCss(theme) + MOBILE_SEARCH_FILTER_CSS);
+    const artistCss = JSON.stringify(getDiscoveryArtistSiteThemeCss(theme) + MOBILE_ARTIST_SITE_THEME_CSS);
+    const styleId = JSON.stringify(MOBILE_SEARCH_THEME_STYLE_ID);
+    return "(() => {"
+        + " let url; try { url = new URL(window.location.href); } catch { return true; }"
+        + " const hostname = url.hostname.toLowerCase();"
+        + " const pathname = url.pathname.replace(/\\/+$/, '') || '/';"
+        + " const isSearch = (hostname === 'bandcamp.com' || hostname === 'www.bandcamp.com') && pathname === '/search';"
+        + " const isArtistSite = hostname.endsWith('.bandcamp.com') && hostname !== 'www.bandcamp.com';"
+        + " const css = isSearch ? " + searchCss + " : (isArtistSite ? " + artistCss + " : null);"
+        + " if (css === null) return true;"
+        + " const styleId = " + styleId + ";"
+        + " let style = document.getElementById(styleId);"
+        + " if (!style) { style = document.createElement('style'); style.id = styleId; }"
+        + " (document.head || document.documentElement).appendChild(style);"
+        + " style.textContent = css;"
+        + " return true;"
+        + "})(); true;";
 }
 
 const CLEAR_SEARCH_THEME_SCRIPT = `(() => {
@@ -105,14 +296,23 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
     const previousResetToken = useRef(resetToken);
     const pendingNavigation = useRef(false);
 
+    const isExpectedPendingNavigationUrl = useCallback((url: string) => {
+        if (!isBandcampBrowseUrl(url)) return false;
+        if (areNavigationUrlsEqual(url, attemptedUrl.current)) return true;
+        if (!pendingNavigation.current || !isSameBandcampSite(url, attemptedUrl.current)) return false;
+        if (committedUrlRef.current && areNavigationUrlsEqual(url, committedUrlRef.current)) return false;
+        attemptedUrl.current = url;
+        return true;
+    }, []);
+
     useEffect(() => {
         previewCallback.current = onPreviewObservation;
     }, [onPreviewObservation]);
 
     const applyPageTheme = useCallback((url: string) => {
         if (!webView.current) return;
-        const script = pageTheme && isDiscoveryPageTheme(pageTheme) && isBandcampSearchUrl(url)
-            ? getSearchThemeScript(pageTheme)
+        const script = pageTheme && isDiscoveryPageTheme(pageTheme) && isBandcampThemedUrl(url)
+            ? getPageThemeScript(url, pageTheme)
             : CLEAR_SEARCH_THEME_SCRIPT;
         webView.current.injectJavaScript(script);
     }, [pageTheme]);
@@ -166,7 +366,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
     const handleNavigationChange = useCallback((state: WebViewNavigation) => {
         if (resetToken !== previousResetToken.current) return;
         if (!isBandcampBrowseUrl(state.url)) return;
-        if (pendingNavigation.current && state.url !== attemptedUrl.current) return;
+        if (pendingNavigation.current && !isExpectedPendingNavigationUrl(state.url)) return;
         currentUrl.current = state.url;
         destinationRef.current = state.url;
         canGoBackRef.current = state.canGoBack;
@@ -178,7 +378,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
             onLoadingChange?.(false);
             onDestinationChange?.(state.url);
         }
-    }, [onDestinationChange, onLoadingChange, resetToken]);
+    }, [isExpectedPendingNavigationUrl, onDestinationChange, onLoadingChange, resetToken]);
 
     const stopPreview = useCallback(async () => {
         const tag = hostView.current ? findNodeHandle(hostView.current) : null;
@@ -239,18 +439,28 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
         if (resetToken !== previousResetToken.current) return;
         const { url, code } = event.nativeEvent;
         if (code === -999 || !active) return;
-        if (!isBandcampBrowseUrl(url) || (url !== attemptedUrl.current && url !== currentUrl.current)) return;
+        if (!isBandcampBrowseUrl(url)) return;
+        if (pendingNavigation.current) {
+            if (!isExpectedPendingNavigationUrl(url)) return;
+        } else if (!areNavigationUrlsEqual(url, attemptedUrl.current) && !areNavigationUrlsEqual(url, currentUrl.current)) {
+            return;
+        }
         const failedUrl = url;
         if (isBandcampBrowseUrl(failedUrl)) onFailure?.(failedUrl);
         pendingNavigation.current = false;
         onLoadingChange?.(false);
-    }, [active, onFailure, onLoadingChange, resetToken]);
+    }, [active, isExpectedPendingNavigationUrl, onFailure, onLoadingChange, resetToken]);
 
     const handleNavigationError = useCallback((event: { nativeEvent: { url: string; code?: number; description?: string } }) => {
         if (resetToken !== previousResetToken.current || event.nativeEvent.code === -999 || !active) return;
-        if (event.nativeEvent.url !== attemptedUrl.current && event.nativeEvent.url !== currentUrl.current) return;
+        const { url } = event.nativeEvent;
+        if (pendingNavigation.current) {
+            if (!isExpectedPendingNavigationUrl(url)) return;
+        } else if (!areNavigationUrlsEqual(url, attemptedUrl.current) && !areNavigationUrlsEqual(url, currentUrl.current)) {
+            return;
+        }
         handleError(event);
-    }, [active, handleError, resetToken]);
+    }, [active, handleError, isExpectedPendingNavigationUrl, resetToken]);
 
     return (
         <View ref={hostView} collapsable={false} style={{ flex: 1 }}>
@@ -259,6 +469,10 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
                 ref={webView}
                 source={{ uri: isBandcampBrowseUrl(initialUrl) ? initialUrl : 'https://bandcamp.com/discover' }}
                 style={{ flex: 1, backgroundColor: pageTheme?.background }}
+                injectedJavaScriptBeforeContentLoaded={pageTheme && isDiscoveryPageTheme(pageTheme)
+                    ? getPageThemeBeforeContentLoadedScript(pageTheme)
+                    : undefined}
+                injectedJavaScriptBeforeContentLoadedForMainFrameOnly
                 originWhitelist={['*']}
                 javaScriptEnabled
                 domStorageEnabled
@@ -270,7 +484,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
                 onLoadEnd={(event) => {
                     if (resetToken !== previousResetToken.current) return;
                     const loadedUrl = event.nativeEvent.url;
-                    if (!isBandcampBrowseUrl(loadedUrl) || (pendingNavigation.current && loadedUrl !== attemptedUrl.current)) return;
+                    if (!isBandcampBrowseUrl(loadedUrl) || (pendingNavigation.current && !isExpectedPendingNavigationUrl(loadedUrl))) return;
                     pendingNavigation.current = false;
                     currentUrl.current = loadedUrl;
                     destinationRef.current = loadedUrl;

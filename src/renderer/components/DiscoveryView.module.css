@@ -179,6 +179,221 @@ button:focus-visible {
     min-height: 0;
 }
 
+.albumSearchResults {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1rem clamp(0.75rem, 3vw, 1.5rem);
+    background: var(--bg-primary);
+}
+
+.albumSearchHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.albumSearchHeader h2 {
+    margin: 0;
+    font-size: 1.05rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.albumSearchResultsList {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+    gap: 0.65rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.albumSearchResultsList li {
+    min-width: 0;
+}
+
+.albumSearchResult {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.8rem;
+    width: 100%;
+    min-height: 5.75rem;
+    padding: 0.55rem;
+    border: 1px solid var(--border-default);
+    border-radius: 0.55rem;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+}
+
+.albumSearchResult:hover {
+    border-color: var(--accent-primary);
+    background: var(--bg-tertiary);
+}
+
+.albumSearchArtwork,
+.albumSearchArtworkPlaceholder {
+    width: 4.5rem;
+    height: 4.5rem;
+    border-radius: 0.35rem;
+    background: var(--bg-tertiary);
+}
+
+.albumSearchArtwork {
+    object-fit: cover;
+}
+
+.albumSearchArtworkPlaceholder {
+    display: block;
+}
+
+.albumSearchText {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.albumSearchTitle,
+.albumSearchArtist {
+    overflow-wrap: anywhere;
+}
+
+.albumSearchTitle {
+    font-weight: 600;
+}
+
+.albumSearchArtist {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+}
+
+.albumSearchLoading {
+    min-height: 2rem;
+    color: var(--text-secondary);
+}
+
+.catalogSearchResults {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1rem clamp(0.75rem, 3vw, 1.5rem);
+    background: var(--bg-primary);
+}
+
+.catalogSearchHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.catalogSearchHeader h2 {
+    margin: 0;
+    font-size: 1.05rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.catalogSearchResultsList {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+    gap: 0.65rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.catalogSearchResultsList li {
+    min-width: 0;
+}
+
+.catalogSearchResult {
+    display: grid;
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.8rem;
+    width: 100%;
+    min-height: 5.75rem;
+    padding: 0.55rem;
+    border: 1px solid var(--border-default);
+    border-radius: 0.55rem;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+}
+
+.catalogSearchResult:hover {
+    border-color: var(--accent-primary);
+    background: var(--bg-tertiary);
+}
+
+.catalogSearchArtwork,
+.catalogSearchArtworkPlaceholder {
+    width: 4.5rem;
+    height: 4.5rem;
+    border-radius: 0.35rem;
+    background: var(--bg-tertiary);
+}
+
+.catalogSearchArtwork {
+    object-fit: cover;
+}
+
+.catalogSearchArtworkPlaceholder {
+    display: block;
+}
+
+.catalogSearchText {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.catalogSearchTitle,
+.catalogSearchSubtitle {
+    overflow-wrap: anywhere;
+}
+
+.catalogSearchCategory {
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.catalogSearchTitle {
+    font-weight: 600;
+}
+
+.catalogSearchSubtitle {
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+}
+
+.catalogSearchLoading {
+    min-height: 2rem;
+    color: var(--text-secondary);
+}
+
 .spinner {
     animation: spin 0.9s linear infinite;
 }

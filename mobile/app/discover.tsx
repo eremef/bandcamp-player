@@ -1,17 +1,31 @@
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, Text, TextInput, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Image, Pressable, ScrollView, Text, TextInput, useColorScheme, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { ArrowLeft, ExternalLink, RotateCw, Search, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BANDCAMP_DISCOVER_URL, getBandcampSearchUrl, isBandcampBrowseUrl, isBandcampResultsUrl } from '@shared/discovery-url';
 import type { DiscoveryPageTheme } from '@shared/discovery-theme';
+import { searchBandcampAll, searchBandcampAlbums, searchBandcampArtists, searchBandcampTracks } from '@shared/discovery-search';
+import type { DiscoveryAlbumSearchResult, DiscoveryAllSearchResult, DiscoveryArtistSearchResult, DiscoveryTrackSearchResult } from '@shared/discovery-search';
+import type { BandcampSearchFilter } from '@shared/discovery-url';
 import { DiscoveryBrowser, type DiscoveryBrowserHandle } from '../components/discovery/DiscoveryBrowser';
 import { discoveryPreviewPauseService } from '../services/DiscoveryPreviewPauseService';
 import type { DiscoveryPreviewObservation } from '../modules/discovery-media';
 import { useStore } from '../store';
 import { useTheme } from '../theme';
 
+type MobileSearchFilter = 'all' | 'artists' | 'albums' | 'labels' | 'tracks';
+type MobileSearchResult = { id: string; category: string; title: string; subtitle: string; url: string; imageUrl: string | null };
+type MobileCatalogSearch = { query: string; filter: MobileSearchFilter; status: 'loading' | 'results'; results: MobileSearchResult[] };
+
+const SEARCH_FILTERS: { value: MobileSearchFilter; label: string }[] = [
+    { value: 'all', label: 'All' },
+    { value: 'artists', label: 'Artists' },
+    { value: 'labels', label: 'Labels' },    
+    { value: 'albums', label: 'Albums' },
+    { value: 'tracks', label: 'Tracks' },
+];
 export default function DiscoverScreen() {
     const colors = useTheme();
     const themePreference = useStore((state) => state.theme);
@@ -19,7 +33,13 @@ export default function DiscoverScreen() {
     const insets = useSafeAreaInsets();
     const router = useRouter();
     const browser = useRef<DiscoveryBrowserHandle>(null);
+    const catalogSearchRef = useRef<MobileCatalogSearch | null>(null);
+    const catalogSearchRequestIdRef = useRef(0);
+    const catalogSearchAbortRef = useRef<AbortController | null>(null);
     const [query, setQuery] = useState('');
+    const [searchFilter, setSearchFilter] = useState<MobileSearchFilter>('all');
+    const [catalogSearch, setCatalogSearch] = useState<MobileCatalogSearch | null>(null);
+    const [catalogNotice, setCatalogNotice] = useState('');
     const [destination, setDestination] = useState(BANDCAMP_DISCOVER_URL);
     const [loading, setLoading] = useState(true);
     const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -54,18 +74,132 @@ export default function DiscoverScreen() {
         };
     }, [colors, systemColorScheme, themePreference]);
 
-    const navigate = useCallback((url: string) => {
+    const setCatalogSearchState = useCallback((next: MobileCatalogSearch | null) => {
+        catalogSearchRef.current = next;
+        setCatalogSearch(next);
+    }, []);
+
+    const cancelCatalogSearch = useCallback(() => {
+        catalogSearchRequestIdRef.current += 1;
+        catalogSearchAbortRef.current?.abort();
+        catalogSearchAbortRef.current = null;
+        setCatalogSearchState(null);
+    }, [setCatalogSearchState]);
+
+    const navigate = useCallback((url: string, notice = '') => {
         if (!isBandcampBrowseUrl(url)) return;
+        cancelCatalogSearch();
+        setCatalogNotice(notice);
         setFailedUrl(null);
         setLost(false);
         setDestination(url);
         browser.current?.navigateTo(url);
-    }, []);
+    }, [cancelCatalogSearch]);
 
-    const submitSearch = (albumsOnly = false) => {
-        const searchUrl = getBandcampSearchUrl(query, albumsOnly);
-        if (searchUrl) navigate(searchUrl);
+    const fallbackToBandcampSearch = (term: string, filter: MobileSearchFilter, message: string) => {
+        const bandcampFilter: BandcampSearchFilter = filter === 'artists' || filter === 'labels'
+            ? 'artistsAndLabels'
+            : filter;
+        const searchUrl = getBandcampSearchUrl(term, bandcampFilter);
+        if (!searchUrl) {
+            cancelCatalogSearch();
+            setCatalogNotice('Could not search that Bandcamp term.');
+            return;
+        }
+        navigate(searchUrl, message);
     };
+
+    const submitSearch = async (filter: MobileSearchFilter = searchFilter) => {
+        const term = query.trim();
+        if (!term) return;
+
+        catalogSearchRequestIdRef.current += 1;
+        catalogSearchAbortRef.current?.abort();
+        const requestId = catalogSearchRequestIdRef.current;
+        const controller = new AbortController();
+        catalogSearchAbortRef.current = controller;
+        setSearchFilter(filter);
+        setFailedUrl(null);
+        setLost(false);
+        setCatalogNotice('');
+        setCatalogSearchState({ query: term, filter, status: 'loading', results: [] });
+
+        try {
+            let results: MobileSearchResult[];
+            if (filter === 'all') {
+                results = (await searchBandcampAll(term, controller.signal)).map((item: DiscoveryAllSearchResult) => ({
+                    id: item.id,
+                    category: item.category[0].toUpperCase() + item.category.slice(1),
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    url: item.url,
+                    imageUrl: item.imageUrl,
+                }));
+            } else if (filter === 'artists') {
+                results = (await searchBandcampArtists(term, controller.signal))
+                    .filter((artist: DiscoveryArtistSearchResult) => !artist.isLabel)
+                    .map((artist: DiscoveryArtistSearchResult) => ({
+                        id: artist.id,
+                        category: 'Artist',
+                        title: artist.name,
+                        subtitle: artist.location ?? '',
+                        url: artist.url,
+                        imageUrl: artist.imageUrl,
+                    }));
+            } else if (filter === 'labels') {
+                results = (await searchBandcampArtists(term, controller.signal))
+                    .filter((artist: DiscoveryArtistSearchResult) => artist.isLabel)
+                    .map((artist: DiscoveryArtistSearchResult) => ({
+                        id: artist.id,
+                        category: 'Label',
+                        title: artist.name,
+                        subtitle: artist.location ?? '',
+                        url: artist.url,
+                        imageUrl: artist.imageUrl,
+                    }));
+            } else if (filter === 'albums') {
+                results = (await searchBandcampAlbums(term, controller.signal)).map((album: DiscoveryAlbumSearchResult) => ({
+                    id: album.id,
+                    category: 'Album',
+                    title: album.title,
+                    subtitle: album.artist,
+                    url: album.url,
+                    imageUrl: album.imageUrl,
+                }));
+            } else {
+                results = (await searchBandcampTracks(term, controller.signal)).map((track: DiscoveryTrackSearchResult) => ({
+                    id: track.id,
+                    category: 'Track',
+                    title: track.title,
+                    subtitle: [track.artist, track.album].filter(Boolean).join(' · '),
+                    url: track.url,
+                    imageUrl: track.imageUrl,
+                }));
+            }
+
+            if (requestId !== catalogSearchRequestIdRef.current) return;
+            catalogSearchAbortRef.current = null;
+            if (results.length === 0) {
+                fallbackToBandcampSearch(term, filter, filter === 'labels'
+                    ? 'No label-only matches came back; showing Bandcamp’s combined artist and label search.'
+                    : 'No direct matches came back; showing Bandcamp’s standard search.');
+                return;
+            }
+            setCatalogSearchState({ query: term, filter, status: 'results', results });
+        } catch {
+            if (requestId !== catalogSearchRequestIdRef.current || controller.signal.aborted) return;
+            catalogSearchAbortRef.current = null;
+            fallbackToBandcampSearch(term, filter, filter === 'labels'
+                ? 'Label-only lookup is unavailable; showing Bandcamp’s combined artist and label search.'
+                : 'Direct lookup is unavailable; showing Bandcamp’s standard search.');
+        }
+    };
+
+    const closeCatalogSearch = useCallback(() => {
+        cancelCatalogSearch();
+        setCatalogNotice('');
+    }, [cancelCatalogSearch]);
+
 
     const openInBrowser = () => {
         const safeDestination = isBandcampBrowseUrl(failedUrl) ? failedUrl : destination;
@@ -76,6 +210,10 @@ export default function DiscoverScreen() {
         setFocused(true);
         discoveryPreviewPauseService.setActive(true);
         const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (catalogSearchRef.current) {
+                closeCatalogSearch();
+                return true;
+            }
             if (browser.current?.canGoBack()) {
                 browser.current.goBack();
                 return true;
@@ -86,8 +224,9 @@ export default function DiscoverScreen() {
             subscription.remove();
             setFocused(false);
             discoveryPreviewPauseService.setActive(false);
+            cancelCatalogSearch();
         };
-    }, []));
+    }, [cancelCatalogSearch, closeCatalogSearch]));
 
     const handlePreviewObservation = (observation: DiscoveryPreviewObservation) => {
         void discoveryPreviewPauseService.observe(observation).then((outcome) => {
@@ -122,37 +261,57 @@ export default function DiscoverScreen() {
                         <ArrowLeft color={colors.text} size={22} />
                     </Pressable>
                     <Text style={{ color: colors.text, fontSize: 18, fontWeight: '700', flex: 1 }}>Discover Bandcamp</Text>
-                    {loading && <ActivityIndicator color={colors.accent} size="small" />}
+                    {(catalogSearch ? catalogSearch.status === "loading" : loading) && <ActivityIndicator color={colors.accent} size="small" />}
                 </View>
                 <View style={{ flexDirection: 'row', gap: 7 }}>
                     <TextInput
                         accessibilityLabel="Search Bandcamp"
                         value={query}
-                        onChangeText={setQuery}
-                        onSubmitEditing={() => submitSearch()}
+                        onChangeText={(value) => {
+                            cancelCatalogSearch();
+                            setCatalogNotice('');
+                            setQuery(value);
+                            setSearchFilter('all');
+                        }}
+                        onSubmitEditing={() => void submitSearch(searchFilter)}
                         returnKeyType="search"
                         placeholder="Artist, album, track, or label"
                         placeholderTextColor={colors.textSecondary}
                         style={{ flex: 1, color: colors.text, backgroundColor: colors.input, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14 }}
                     />
-                    <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={() => submitSearch()} style={[buttonStyle, { backgroundColor: colors.accent, borderColor: colors.accent }]}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Search" onPress={() => void submitSearch(searchFilter)} style={[buttonStyle, { backgroundColor: colors.accent, borderColor: colors.accent }]}>
                         <Search color="#fff" size={17} />
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => submitSearch(true)} style={buttonStyle}>
-                        <Text style={buttonTextStyle}>Albums</Text>
-                    </Pressable>
                 </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 7 }}>
+                    {SEARCH_FILTERS.map(({ value, label }) => <Pressable
+                        key={value}
+                        accessibilityRole="button"
+                        accessibilityLabel={label}
+                        accessibilityState={{ selected: searchFilter === value }}
+                        onPress={() => void submitSearch(value)}
+                        style={[buttonStyle, searchFilter === value && { backgroundColor: colors.accent, borderColor: colors.accent }]}
+                    >
+                        <Text style={[buttonTextStyle, searchFilter === value && { color: '#fff' }]}>{label}</Text>
+                    </Pressable>)}
+                </ScrollView>
+                {catalogNotice ? <View accessibilityRole="alert" style={{ padding: 8, borderRadius: 8, backgroundColor: colors.card }}>
+                    <Text style={{ color: colors.text }}>{catalogNotice}</Text>
+                </View> : null}
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-                    <Pressable accessibilityRole="button" onPress={() => navigate(BANDCAMP_DISCOVER_URL)} style={buttonStyle}>
+                    <Pressable accessibilityRole="button" onPress={() => {
+                        setSearchFilter('all');
+                        navigate(BANDCAMP_DISCOVER_URL);
+                    }} style={buttonStyle}>
                         <Text style={buttonTextStyle}>Browse</Text>
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => browser.current?.goBack()} style={buttonStyle}>
-                        <ArrowLeft color={colors.text} size={15} /><Text style={buttonTextStyle}>Page back</Text>
+                    <Pressable accessibilityRole="button" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goBack()} style={buttonStyle}>
+                        <ArrowLeft color={colors.text} size={15} /><Text style={buttonTextStyle}>{catalogSearch ? 'Return to page' : 'Page back'}</Text>
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => browser.current?.reload()} style={buttonStyle}>
+                    <Pressable accessibilityRole="button" disabled={catalogSearch?.status === 'loading'} onPress={() => catalogSearch ? void submitSearch(catalogSearch.filter) : browser.current?.reload()} style={[buttonStyle, catalogSearch?.status === 'loading' && { opacity: 0.5 }]}>
                         <RotateCw color={colors.text} size={15} /><Text style={buttonTextStyle}>Reload</Text>
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={openInBrowser} style={buttonStyle}>
+                    <Pressable accessibilityRole="button" disabled={!!catalogSearch} onPress={openInBrowser} style={[buttonStyle, catalogSearch && { opacity: 0.5 }]}>
                         <ExternalLink color={colors.text} size={15} /><Text style={buttonTextStyle}>Open in browser</Text>
                     </Pressable>
                 </ScrollView>
@@ -186,28 +345,69 @@ export default function DiscoverScreen() {
                     </View>
                 ) : null}
             </View>
-            <DiscoveryBrowser
-                ref={browser}
-                initialUrl={destination}
-                resetToken={browserGeneration}
-                active={focused}
-                visitId={visitId}
-                pageTheme={pageTheme}
-                onPreviewObservation={handlePreviewObservation}
-                onDestinationChange={(url) => {
-                    setDestination(url);
-                    if (isBandcampResultsUrl(url)) resultsAnchor.current = url;
-                    setFailedUrl(null);
-                    setLoading(false);
-                    setLost(false);
-                }}
-                onLoadingChange={setLoading}
-                onFailure={(url) => setFailedUrl(url)}
-                onProcessLoss={() => {
-                    setLoading(false);
-                    setLost(true);
-                }}
-            />
+            <View style={{ flex: 1, display: catalogSearch ? 'none' : 'flex' }}>
+                <DiscoveryBrowser
+                    ref={browser}
+                    initialUrl={destination}
+                    resetToken={browserGeneration}
+                    active={focused}
+                    visitId={visitId}
+                    pageTheme={pageTheme}
+                    onPreviewObservation={handlePreviewObservation}
+                    onDestinationChange={(url) => {
+                        setDestination(url);
+                        if (isBandcampResultsUrl(url)) resultsAnchor.current = url;
+                        setFailedUrl(null);
+                        setLoading(false);
+                        setLost(false);
+                    }}
+                    onLoadingChange={setLoading}
+                    onFailure={(url) => setFailedUrl(url)}
+                    onProcessLoss={() => {
+                        setLoading(false);
+                        setLost(true);
+                    }}
+                />
+            </View>
+            {catalogSearch && <View style={{ flex: 1, backgroundColor: colors.background }}>
+                <FlatList
+                    data={catalogSearch.results}
+                    keyExtractor={(item) => item.category + '-' + item.id}
+                    contentInsetAdjustmentBehavior="automatic"
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 24, gap: 9 }}
+                    ListHeaderComponent={<View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingBottom: 4 }}>
+                        <View style={{ flex: 1, gap: 4 }}>
+                            <Text accessibilityRole="header" style={{ color: colors.text, fontSize: 17, fontWeight: '700' }}>
+                                {catalogSearch.status === 'loading' ? 'Searching Bandcamp…' : 'Results for "' + catalogSearch.query + '"'}
+                            </Text>
+                            {catalogSearch.status === 'results' ? <Text style={{ color: colors.textSecondary }}>{catalogSearch.results.length} matches</Text> : null}
+                        </View>
+                        <Pressable accessibilityRole="button" onPress={closeCatalogSearch} style={buttonStyle}>
+                            <Text style={buttonTextStyle}>Return to page</Text>
+                        </Pressable>
+                    </View>}
+                    ListEmptyComponent={catalogSearch.status === 'loading' ? <View accessibilityLiveRegion="polite" style={{ alignItems: 'center', paddingVertical: 24, gap: 10 }}>
+                        <ActivityIndicator color={colors.accent} />
+                        <Text style={{ color: colors.textSecondary }}>Searching Bandcamp…</Text>
+                    </View> : undefined}
+                    renderItem={({ item }) => <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={item.category + ': ' + item.title + (item.subtitle ? ', ' + item.subtitle : '')}
+                        onPress={() => navigate(item.url)}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 82, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}
+                    >
+                        {item.imageUrl
+                            ? <Image source={{ uri: item.imageUrl }} style={{ width: 62, height: 62, borderRadius: 7, backgroundColor: colors.input }} resizeMode="cover" accessible={false} />
+                            : <View style={{ width: 62, height: 62, borderRadius: 7, backgroundColor: colors.input }} accessible={false} />}
+                        <View style={{ flex: 1, gap: 3 }}>
+                            <Text style={{ color: colors.textSecondary, fontSize: 11, textTransform: 'uppercase' }} selectable>{item.category}</Text>
+                            <Text style={{ color: colors.text, fontSize: 14, fontWeight: '700' }} selectable>{item.title}</Text>
+                            {item.subtitle ? <Text style={{ color: colors.textSecondary, fontSize: 12 }} selectable>{item.subtitle}</Text> : null}
+                        </View>
+                    </Pressable>}
+                />
+            </View>}
         </View>
     );
 }

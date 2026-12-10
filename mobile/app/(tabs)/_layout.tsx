@@ -9,6 +9,19 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
 const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'queue', 'discovery'] as const;
 
+function createTabLabel(label: string) {
+    return function TabLabel({ color }: { color: any }) {
+        return <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            style={{ color, fontSize: 11, lineHeight: 13, textAlign: 'center', width: '100%' }}
+        >
+            {label}
+        </Text>;
+    };
+}
+
 export default function TabLayout() {
     const connectionStatus = useStore((state) => state.connectionStatus);
     const mode = useStore((state) => state.mode);
@@ -75,6 +88,7 @@ export default function TabLayout() {
                     name="player"
                     options={{
                         title: 'Player',
+                        tabBarLabel: createTabLabel('Player'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Disc3 color={color} size={size} />,
                     }}
                 />
@@ -82,6 +96,7 @@ export default function TabLayout() {
                     name="collection"
                     options={{
                         title: 'Collection',
+                        tabBarLabel: createTabLabel('Collection'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Library color={color} size={size} />,
                     }}
                 />
@@ -89,6 +104,7 @@ export default function TabLayout() {
                     name="artists"
                     options={{
                         title: 'Artists',
+                        tabBarLabel: createTabLabel('Artists'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <User color={color} size={size} />,
                     }}
                 />
@@ -96,6 +112,7 @@ export default function TabLayout() {
                     name="playlists"
                     options={{
                         title: 'Playlists',
+                        tabBarLabel: createTabLabel('Playlists'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListMusic color={color} size={size} />,
                     }}
                 />
@@ -103,6 +120,7 @@ export default function TabLayout() {
                     name="radio"
                     options={{
                         title: 'Radio',
+                        tabBarLabel: createTabLabel('Radio'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Radio color={color} size={size} />,
                     }}
                 />
@@ -110,6 +128,7 @@ export default function TabLayout() {
                     name="queue"
                     options={{
                         title: 'Queue',
+                        tabBarLabel: createTabLabel('Queue'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListOrdered color={color} size={size} />,
                     }}
                 />
@@ -123,6 +142,7 @@ export default function TabLayout() {
                     }}
                     options={{
                         title: 'Discover',
+                        tabBarLabel: createTabLabel('Discover'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Compass color={color} size={size} />,
                     }}
                 />

@@ -41,6 +41,7 @@ import { remoteConfigService } from "../shared/remote-config.service";
 import { getAutostart, setAutostart } from "./services/autostart.service";
 import { loggerService } from "./services/logger";
 import type { DiscoveryBrowserService } from "./services/discovery-browser.service";
+import { searchBandcampAlbums, searchBandcampAll, searchBandcampArtists, searchBandcampTracks } from "./services/discovery-search.service";
 import { isBandcampBrowseUrl } from "../shared/discovery-url";
 import { isDiscoveryPageTheme } from "../shared/discovery-theme";
 
@@ -158,6 +159,22 @@ export function registerIpcHandlers(ipcMain: IpcMain, services: Services) {
     const stopped = await browser.stopPreview();
     if (!stopped && getDiscoveryBrowser() === browser) destroyDiscoveryBrowser();
     return stopped;
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.SEARCH_ALBUMS, (event, query: unknown) => {
+    if (!isTrustedDiscoverySender(event)) return [];
+    return searchBandcampAlbums(query);
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.SEARCH_ARTISTS, (event, query: unknown) => {
+    if (!isTrustedDiscoverySender(event)) return [];
+    return searchBandcampArtists(query);
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.SEARCH_ALL, (event, query: unknown) => {
+    if (!isTrustedDiscoverySender(event)) return [];
+    return searchBandcampAll(query);
+  });
+  ipcMain.handle(DISCOVERY_CHANNELS.SEARCH_TRACKS, (event, query: unknown) => {
+    if (!isTrustedDiscoverySender(event)) return [];
+    return searchBandcampTracks(query);
   });
   // ---- Authentication ----
   ipcMain.handle(AUTH_CHANNELS.LOGIN, () => authService.login());

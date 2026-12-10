@@ -17,6 +17,7 @@ import {
   DISCOVERY_CHANNELS,
 } from "../shared/ipc-channels";
 import type { DiscoveryPageTheme } from "../shared/discovery-theme";
+import type { DiscoveryAlbumSearchResult, DiscoveryAllSearchResult, DiscoveryArtistSearchResult, DiscoveryTrackSearchResult } from "../shared/discovery-search";
 import type {
   Track,
   Album,
@@ -409,6 +410,14 @@ const electronAPI = {
     destroyBrowser: (): Promise<void> => ipcRenderer.invoke(DISCOVERY_CHANNELS.DESTROY_BROWSER),
     openExternal: (url: string): Promise<void> => ipcRenderer.invoke(DISCOVERY_CHANNELS.OPEN_EXTERNAL, url),
     stopPreview: (viewId: string): Promise<boolean> => ipcRenderer.invoke(DISCOVERY_CHANNELS.STOP_PREVIEW, viewId),
+    searchAlbums: (query: string): Promise<DiscoveryAlbumSearchResult[]> =>
+      ipcRenderer.invoke(DISCOVERY_CHANNELS.SEARCH_ALBUMS, query),
+    searchArtists: (query: string): Promise<DiscoveryArtistSearchResult[]> =>
+      ipcRenderer.invoke(DISCOVERY_CHANNELS.SEARCH_ARTISTS, query),
+    searchAll: (query: string): Promise<DiscoveryAllSearchResult[]> =>
+      ipcRenderer.invoke(DISCOVERY_CHANNELS.SEARCH_ALL, query),
+    searchTracks: (query: string): Promise<DiscoveryTrackSearchResult[]> =>
+      ipcRenderer.invoke(DISCOVERY_CHANNELS.SEARCH_TRACKS, query),
     onBrowserState: createEventSubscriber<{ url: string; committedUrl: string | null; canGoBack: boolean; canGoForward: boolean; isLoading: boolean; error: string | null }>(DISCOVERY_CHANNELS.ON_BROWSER_STATE),
     onPreviewAudio: createEventSubscriber<{ audible: boolean; viewId: string; episodeId?: string; ended?: boolean; outcome?: string }>(DISCOVERY_CHANNELS.ON_PREVIEW_AUDIO),
   },

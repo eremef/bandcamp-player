@@ -367,11 +367,11 @@ function deriveCachedAlbumIds(collection: Collection | null): Set<string> {
       const { id, trackCount } = item.album;
       const cachedCount = _cachedTrackCountByAlbum.get(id) ?? 0;
 
-      if (_cachedTrackCountByAlbum.size > 0) {
-        console.debug(
-          `[CacheIndicator] album id="${id}" trackCount=${trackCount} cachedCount=${cachedCount} title="${item.album.title}"`,
-        );
-      }
+      // if (_cachedTrackCountByAlbum.size > 0) {
+      //   console.debug(
+      //     `[CacheIndicator] album id="${id}" trackCount=${trackCount} cachedCount=${cachedCount} title="${item.album.title}"`,
+      //   );
+      // }
 
       if (cachedCount > 0 && (trackCount === 0 || cachedCount >= trackCount)) {
         ids.add(id);

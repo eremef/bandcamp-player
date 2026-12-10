@@ -64,3 +64,4 @@ Beta Player is an unofficial Bandcamp player with an Electron desktop app and an
 
 - Root `npm run build` regenerates `remote-config.json.hash` and copies shared assets/config into `mobile/assets/`; edit the root `remote-config.json`, not its generated mobile copies. Mobile start/prebuild hooks run `sync-assets`.
 - Android SDK location is machine-specific; create `mobile/android/local.properties` locally rather than committing it.
+- In Codex, workspace files may be writable while `.git` is read-only. If a Git operation fails with `.git/index.lock: Permission denied`, do not change Windows ACLs or delete lock files. For an explicitly authorized Git operation, rerun only the required Git command with `sandbox_permissions: "require_escalated"` and a clear justification; if escalation is denied, stop and report the exact error.

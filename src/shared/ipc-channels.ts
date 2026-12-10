@@ -252,6 +252,10 @@ export const DISCOVERY_CHANNELS = {
   STOP_PREVIEW: "discovery:stop-preview",
   ON_BROWSER_STATE: "discovery:on-browser-state",
   ON_PREVIEW_AUDIO: "discovery:on-preview-audio",
+  SEARCH_ALBUMS: "discovery:search-albums",
+  SEARCH_ARTISTS: "discovery:search-artists",
+  SEARCH_TRACKS: "discovery:search-tracks",
+  SEARCH_ALL: "discovery:search-all",
 } as const;
 
 // ============================================================================
