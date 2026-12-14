@@ -7,15 +7,15 @@ import { Platform, View, Text } from 'react-native';
 import { useTheme } from '../../theme';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
-const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'queue', 'discovery'] as const;
+const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'discovery', 'queue' ] as const;
 
 function createTabLabel(label: string) {
     return function TabLabel({ color }: { color: any }) {
         return <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.75}
-            style={{ color, fontSize: 11, lineHeight: 13, textAlign: 'center', width: '100%' }}
+            minimumFontScale={0.85}
+            style={{ color, fontSize: 12, lineHeight: 13, textAlign: 'center', width: '125%' }}
         >
             {label}
         </Text>;
@@ -125,14 +125,6 @@ export default function TabLayout() {
                     }}
                 />
                 <Tabs.Screen
-                    name="queue"
-                    options={{
-                        title: 'Queue',
-                        tabBarLabel: createTabLabel('Queue'),
-                        tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListOrdered color={color} size={size} />,
-                    }}
-                />
-                <Tabs.Screen
                     name="discovery"
                     listeners={{
                         tabPress: (event) => {
@@ -146,6 +138,14 @@ export default function TabLayout() {
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Compass color={color} size={size} />,
                     }}
                 />
+                <Tabs.Screen
+                    name="queue"
+                    options={{
+                        title: 'Queue',
+                        tabBarLabel: createTabLabel('Queue'),
+                        tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListOrdered color={color} size={size} />,
+                    }}
+                />                
             </Tabs>
             {offlineMode && (
                 <View style={{
