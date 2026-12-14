@@ -260,22 +260,22 @@ export default function DiscoverScreen() {
                     <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} hitSlop={8}>
                         <ArrowLeft color={colors.text} size={22} />
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => {
+                    <Pressable accessibilityRole="button" accessibilityLabel="Discover" onPress={() => {
                         setSearchFilter('all');
                         navigate(BANDCAMP_DISCOVER_URL);
                     }} style={buttonStyle}>
                         <Text style={buttonTextStyle}>Discover</Text>
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goBack()} style={buttonStyle}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Page back" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goBack()} style={buttonStyle}>
                         <ArrowLeft color={colors.text} size={15} />
                     </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goForward()} style={buttonStyle}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Page forward" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goForward()} style={buttonStyle}>
                         <ArrowRight color={colors.text} size={15} />
                     </Pressable>
-                    <Pressable accessibilityRole="button" disabled={catalogSearch?.status === 'loading'} onPress={() => catalogSearch ? void submitSearch(catalogSearch.filter) : browser.current?.reload()} style={[buttonStyle, catalogSearch?.status === 'loading' && { opacity: 0.5 }]}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Reload page" disabled={catalogSearch?.status === 'loading'} onPress={() => catalogSearch ? void submitSearch(catalogSearch.filter) : browser.current?.reload()} style={[buttonStyle, catalogSearch?.status === 'loading' && { opacity: 0.5 }]}>
                         <RotateCw color={colors.text} size={15} />
                     </Pressable>
-                    <Pressable accessibilityRole="button" disabled={!!catalogSearch} onPress={openInBrowser} style={[buttonStyle, catalogSearch && { opacity: 0.5 }]}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Open in browser" disabled={!!catalogSearch} onPress={openInBrowser} style={[buttonStyle, catalogSearch && { opacity: 0.5 }]}>
                         <ExternalLink color={colors.text} size={15} />
                     </Pressable>
                     {(catalogSearch ? catalogSearch.status === "loading" : loading) && <ActivityIndicator color={colors.accent} size="small" />}

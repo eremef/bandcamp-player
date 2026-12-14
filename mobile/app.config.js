@@ -2,7 +2,7 @@ module.exports = {
   expo: {
     name: 'Beta Player',
     slug: 'bandcamp-remote',
-    version: '1.8.53-beta',
+    version: '1.8.53',
     orientation: 'portrait',
     icon: './assets/icon.png',
     scheme: 'beta-app',

@@ -33,7 +33,7 @@ describe('Discover browse', () => {
         await render(<DiscoverScreen />);
 
         expect(screen.getByTestId('discovery-browser').props.initialUrl).toBe('https://bandcamp.com/discover');
-        await user.press(screen.getByRole('button', { name: 'Browse' }));
+        await user.press(screen.getByRole('button', { name: 'Discover' }));
         expect(mockNavigate).toHaveBeenLastCalledWith('https://bandcamp.com/discover');
 
         await fireEvent(screen.getByTestId('discovery-browser'), 'onDestinationChange', filterUrl);

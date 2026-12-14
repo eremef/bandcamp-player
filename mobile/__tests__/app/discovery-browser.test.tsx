@@ -4,6 +4,7 @@ import { DiscoveryBrowser, type DiscoveryBrowserHandle } from '../../components/
 import type { DiscoveryPreviewObservation } from '../../modules/discovery-media';
 
 const mockGoBack = jest.fn();
+const mockGoForward = jest.fn();
 
 jest.mock('react-native-webview', () => ({
     WebView: (() => {
@@ -12,6 +13,7 @@ jest.mock('react-native-webview', () => ({
         return ReactModule.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
             ReactModule.useImperativeHandle(ref, () => ({
                 goBack: mockGoBack,
+                goForward: mockGoForward,
                 reload: jest.fn(),
                 injectJavaScript: jest.fn(),
             }));
@@ -66,6 +68,7 @@ const mockDiscoveryMedia = (jest.requireMock('../../modules/discovery-media') as
 describe('DiscoveryBrowser', () => {
     beforeEach(() => {
         mockGoBack.mockClear();
+        mockGoForward.mockClear();
         mockDiscoveryMedia.addListener.mockClear();
         mockDiscoveryMedia.startObservation.mockClear();
         mockDiscoveryMedia.stopObservation.mockClear();
@@ -85,6 +88,19 @@ describe('DiscoveryBrowser', () => {
         expect(webview.props.onShouldStartLoadWithRequest({ url: 'https://evil.example/frame', isTopFrame: false })).toBe(false);
         expect(webview.props.onShouldStartLoadWithRequest({ url: 'https://bandcamp.com/images/logo.png', isTopFrame: false })).toBe(true);
         expect(webview.props.onShouldStartLoadWithRequest({ url: 'javascript:alert(1)', isTopFrame: true })).toBe(false);
+    });
+
+    it('exposes WebView forward navigation through the browser handle', async () => {
+        const ref = React.createRef<DiscoveryBrowserHandle>();
+        await render(
+            <DiscoveryBrowser ref={ref} initialUrl="https://bandcamp.com/discover" visitId="visit-forward" />,
+        );
+
+        await act(async () => {
+            ref.current?.goForward();
+        });
+
+        expect(mockGoForward).toHaveBeenCalledTimes(1);
     });
 
     it('allows Bandcamp browsing and validates popup destinations before app navigation', async () => {

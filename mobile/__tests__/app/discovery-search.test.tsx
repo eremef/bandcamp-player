@@ -31,7 +31,7 @@ describe('Discover screen', () => {
         await fireEvent.changeText(screen.getByLabelText('Search Bandcamp'), ' Björk / Vespertine ');
         await fireEvent.press(screen.getByRole('button', { name: 'Albums' }));
         expect(mockNavigate).toHaveBeenLastCalledWith('https://bandcamp.com/search?q=Bj%C3%B6rk%20%2F%20Vespertine&item_type=a');
-        await fireEvent.press(screen.getByRole('button', { name: 'Browse' }));
+        await fireEvent.press(screen.getByRole('button', { name: 'Discover' }));
         expect(mockNavigate).toHaveBeenLastCalledWith('https://bandcamp.com/discover');
     });
 
