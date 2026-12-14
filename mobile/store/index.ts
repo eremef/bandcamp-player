@@ -3663,7 +3663,13 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
             try {
                 // Get the newly updated state, not the old currentState
                 const newState = useStore.getState();
-                await addTrack(payload.currentTrack!, newState.hostIp, newState.queue.items, newState.queue.currentIndex);
+                await addTrack(
+                    payload.currentTrack!,
+                    newState.hostIp,
+                    newState.queue.items,
+                    newState.queue.currentIndex,
+                    () => useStore.getState().duration,
+                );
             } finally {
                 isRemoteTrackLoading = false;
             }

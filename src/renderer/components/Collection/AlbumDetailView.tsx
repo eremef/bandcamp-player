@@ -129,6 +129,12 @@ export function AlbumDetailView() {
     }
   };
 
+  const openAlbumOnBandcamp = () => {
+    const albumUrl = albumDetails?.bandcampUrl;
+    if (!albumUrl) return;
+    void window.electron.system.openExternal(albumUrl);
+  };
+
   const handleTrackAddToQueue = async (track: any) => {
     setActiveTrackMenu(null);
     await addToQueue(track);
@@ -181,6 +187,7 @@ export function AlbumDetailView() {
         <button
           className={styles.backBtn}
           onClick={() => goBack()}
+          aria-label="Back"
         >
           <ArrowLeft size={18} />
           <span>Back</span>
@@ -269,9 +276,7 @@ export function AlbumDetailView() {
               {albumDetails?.bandcampUrl && (
                 <button
                   className={styles.actionBtn}
-                  onClick={() => {
-                    window.electron.system.openExternal(albumDetails.bandcampUrl);
-                  }}
+                  onClick={openAlbumOnBandcamp}
                   title="View on Bandcamp"
                 >
                   <ExternalLink size={18} />

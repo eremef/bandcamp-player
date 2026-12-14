@@ -1,14 +1,22 @@
 import React from 'react';
-import { render, fireEvent, act } from '@testing-library/react-native';
+import { render, fireEvent, act, screen, userEvent } from '@testing-library/react-native';
 import AlbumDetailScreen from '../../app/album_detail';
+import DiscoveryAlbumScreen from '../../app/discovery-album';
 import { useStore } from '../../store';
 import { webSocketService } from '../../services/WebSocketService';
+import { discoveryAlbumService } from '../../services/DiscoveryAlbumService';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 
 // Mock Dependencies
 jest.mock('expo-router', () => ({
     useRouter: jest.fn(),
     useLocalSearchParams: jest.fn(),
+}));
+
+jest.mock('expo-web-browser', () => ({ openBrowserAsync: jest.fn() }));
+
+jest.mock('../../services/DiscoveryAlbumService', () => ({
+    discoveryAlbumService: { open: jest.fn(), applyAction: jest.fn(), cancelAll: jest.fn() },
 }));
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -23,6 +31,9 @@ jest.mock('lucide-react-native', () => {
         ArrowLeft: icon('ArrowLeft'),
         Play: icon('Play'),
         MoreVertical: icon('MoreVertical'),
+        ExternalLink: icon('ExternalLink'),
+        ListPlus: icon('ListPlus'),
+        SkipForward: icon('SkipForward'),
     };
 });
 
@@ -269,5 +280,73 @@ describe('AlbumDetailScreen', () => {
             cachedPath: 'file:///audio/cache/cached-1.mp3',
         }));
         expect(webSocketService.send).not.toHaveBeenCalled();
+    });
+});
+
+describe('DiscoveryAlbumScreen', () => {
+    const discoveryRouter = { back: jest.fn(), push: jest.fn() };
+    const discoveryAlbum = {
+        id: '601',
+        title: 'Signal Path',
+        artist: 'Fixture Artist',
+        artworkUrl: '',
+        bandcampUrl: 'https://fixture.bandcamp.com/album/signal-path',
+        trackCount: 1,
+        tracks: [{ id: 'track-1', title: 'First Signal', artist: 'Fixture Artist', album: 'Signal Path', albumId: '601', duration: 100, artworkUrl: '', streamUrl: '', bandcampUrl: 'https://fixture.bandcamp.com/album/signal-path', isCached: false }],
+    };
+
+    beforeEach(() => {
+        useStore.setState({ mode: 'standalone', collection: null, cachedTrackIds: new Set<string>() } as never);
+        (useLocalSearchParams as jest.Mock).mockReturnValue({ url: discoveryAlbum.bandcampUrl });
+        (useRouter as jest.Mock).mockReturnValue(discoveryRouter);
+        jest.mocked(discoveryAlbumService.open).mockResolvedValue({ status: 'ok', album: discoveryAlbum, eligibility: 'metadata-only' });
+        jest.mocked(discoveryAlbumService.applyAction).mockResolvedValue({ status: 'ok' });
+    });
+
+    it('keeps metadata-only details available without showing player actions', async () => {
+        await render(<DiscoveryAlbumScreen />);
+
+        expect(await screen.findByText('Signal Path')).toBeOnTheScreen();
+        expect(screen.getByText('This release is available to preview on Bandcamp but cannot be played in Beta Player.')).toBeOnTheScreen();
+        expect(screen.queryByRole('button', { name: 'Play album' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Play next' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Add to queue' })).toBeNull();
+    });
+
+    it('offers the older-desktop message and disables retry when capability is absent', async () => {
+        useStore.setState({ mode: 'remote' });
+        jest.mocked(discoveryAlbumService.open).mockResolvedValue({ status: 'error', code: 'unsupported-desktop' });
+
+        await render(<DiscoveryAlbumScreen />);
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Update the desktop app to open albums in Beta Player.');
+        expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+    });
+
+    it('reports revoked eligibility without changing playback or the queue', async () => {
+        const playableAlbum = { ...discoveryAlbum, tracks: [{ ...discoveryAlbum.tracks[0], streamUrl: 'https://audio.example/stream.mp3' }] };
+        const collection = { items: [{ id: playableAlbum.id, type: 'album', album: playableAlbum }] };
+        const queue = { items: [{ id: 'queue-item', track: { id: 'current-track' }, source: 'collection' }], currentIndex: 0 };
+        const currentTrack = { id: 'current-track', title: 'Still Playing' };
+        const store = useStore.getState() as typeof useStore extends { getState: () => infer State } ? State & Record<string, any> : never;
+        useStore.setState({ mode: 'standalone', collection, cachedTrackIds: new Set<string>(), queue, currentTrack, currentTime: 42, isPlaying: true } as never);
+        (store.playAlbum as jest.Mock).mockClear();
+        (store.addAlbumToQueue as jest.Mock).mockClear();
+        jest.mocked(discoveryAlbumService.open).mockResolvedValue({ status: 'ok', album: playableAlbum, eligibility: 'native-playable' });
+        jest.mocked(discoveryAlbumService.applyAction).mockResolvedValue({ status: 'error', code: 'not-eligible' });
+        const user = userEvent.setup();
+
+        await render(<DiscoveryAlbumScreen />);
+        await screen.findByText('Signal Path');
+        await user.press(screen.getByRole('button', { name: /Play album/ }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('This release is no longer available for playback on the active player.');
+        expect(useStore.getState().collection).toBe(collection);
+        expect(useStore.getState().queue).toEqual(queue);
+        expect(useStore.getState().currentTrack).toBe(currentTrack);
+        expect(useStore.getState().currentTime).toBe(42);
+        expect(useStore.getState().isPlaying).toBe(true);
+        expect(store.playAlbum).not.toHaveBeenCalled();
+        expect(store.addAlbumToQueue).not.toHaveBeenCalled();
     });
 });

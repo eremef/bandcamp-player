@@ -1,13 +1,26 @@
 import { Tabs } from 'expo-router';
-import { Disc3, Library, ListMusic, Radio, ListOrdered, User, WifiOff } from 'lucide-react-native';
+import { Disc3, Library, ListMusic, Radio, ListOrdered, User, WifiOff, Compass } from 'lucide-react-native';
 import { useStore } from '../../store';
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Platform, View, Text } from 'react-native';
 import { useTheme } from '../../theme';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
-const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'queue'] as const;
+const TAB_NAMES = ['player', 'collection', 'artists', 'playlists', 'radio', 'discovery', 'queue' ] as const;
+
+function createTabLabel(label: string) {
+    return function TabLabel({ color }: { color: any }) {
+        return <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            style={{ color, fontSize: 12, lineHeight: 13, textAlign: 'center', width: '125%' }}
+        >
+            {label}
+        </Text>;
+    };
+}
 
 export default function TabLayout() {
     const connectionStatus = useStore((state) => state.connectionStatus);
@@ -18,6 +31,7 @@ export default function TabLayout() {
     const insets = useSafeAreaInsets();
 
     const colors = useTheme();
+    const router = useRouter();
 
     const isConnected = connectionStatus === 'connected';
     const isStandaloneAuth = mode === 'standalone' && auth.isAuthenticated;
@@ -74,6 +88,7 @@ export default function TabLayout() {
                     name="player"
                     options={{
                         title: 'Player',
+                        tabBarLabel: createTabLabel('Player'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Disc3 color={color} size={size} />,
                     }}
                 />
@@ -81,6 +96,7 @@ export default function TabLayout() {
                     name="collection"
                     options={{
                         title: 'Collection',
+                        tabBarLabel: createTabLabel('Collection'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Library color={color} size={size} />,
                     }}
                 />
@@ -88,6 +104,7 @@ export default function TabLayout() {
                     name="artists"
                     options={{
                         title: 'Artists',
+                        tabBarLabel: createTabLabel('Artists'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <User color={color} size={size} />,
                     }}
                 />
@@ -95,6 +112,7 @@ export default function TabLayout() {
                     name="playlists"
                     options={{
                         title: 'Playlists',
+                        tabBarLabel: createTabLabel('Playlists'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListMusic color={color} size={size} />,
                     }}
                 />
@@ -102,16 +120,32 @@ export default function TabLayout() {
                     name="radio"
                     options={{
                         title: 'Radio',
+                        tabBarLabel: createTabLabel('Radio'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <Radio color={color} size={size} />,
+                    }}
+                />
+                <Tabs.Screen
+                    name="discovery"
+                    listeners={{
+                        tabPress: (event) => {
+                            event.preventDefault();
+                            router.push('/discover');
+                        },
+                    }}
+                    options={{
+                        title: 'Discover',
+                        tabBarLabel: createTabLabel('Discover'),
+                        tabBarIcon: ({ color, size }: { color: any; size: number }) => <Compass color={color} size={size} />,
                     }}
                 />
                 <Tabs.Screen
                     name="queue"
                     options={{
                         title: 'Queue',
+                        tabBarLabel: createTabLabel('Queue'),
                         tabBarIcon: ({ color, size }: { color: any; size: number }) => <ListOrdered color={color} size={size} />,
                     }}
-                />
+                />                
             </Tabs>
             {offlineMode && (
                 <View style={{

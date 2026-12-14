@@ -1,7 +1,6 @@
 import { nativePlayerAdapter as TrackPlayer } from './NitroPlayerAdapter';
 import type { NativeMediaItem } from './NitroPlayerAdapter';
 import { Track } from '@shared/types';
-import { useStore } from '../store';
 
 export async function setupPlayer() {
     try {
@@ -13,7 +12,13 @@ export async function setupPlayer() {
     }
 }
 
-export async function addTrack(track: Track, hostIp?: string, queueItems: any[] = [], currentIndex: number = 0) {
+export async function addTrack(
+    track: Track,
+    hostIp?: string,
+    queueItems: any[] = [],
+    currentIndex: number = 0,
+    getStoreDuration: () => number = () => 0,
+) {
     // Ensure player is set up before adding track
     await setupPlayer();
 
@@ -26,7 +31,7 @@ export async function addTrack(track: Track, hostIp?: string, queueItems: any[] 
         streamUrl = streamUrl.replace(/localhost|127\.0\.0\.1/g, hostIp);
     }
 
-    const storeDuration = useStore.getState().duration;
+    const storeDuration = getStoreDuration();
 
     // To support native Next/Previous buttons and correct lock screen metadata in remote mode,
     // we feed the entire queue to the native player. We only provide the real URL

@@ -1,7 +1,12 @@
 import { EventEmitter } from 'events';
 import { powerSaveBlocker } from 'electron';
+import { performance } from 'perf_hooks';
 
-import type { Track, QueueItem, RepeatMode, PlayerState, RadioStation, RadioState } from '../../shared/types';
+import type { Album, Track, QueueItem, RepeatMode, PlayerState, RadioStation, RadioState } from '../../shared/types';
+import { isDiscoveryAlbumAction } from '../../shared/discovery-album';
+import type { DiscoveryAlbumAction, DiscoveryAlbumActionResult, DiscoveryEligibility } from '../../shared/discovery-album';
+import type { DiscoveryPreviewOutcome } from '../../shared/discovery-preview';
+import { normalizeBandcampAlbumUrl } from '../../shared/discovery-url';
 import { CacheService } from './cache.service';
 import { ScrobblerService } from './scrobbler.service';
 import { ScraperService } from './scraper.service';
@@ -39,6 +44,7 @@ export class PlayerService extends EventEmitter {
     private shuffleOrder: number[] = [];
     private queueVersion = 0;
     private actionVersion = 0;
+    private discoveryPlaybackRevision = 0;
     private playbackConfirmationSequence = 0;
     private playbackConfirmationId = '0';
     private localPlaybackStatuses = new Map<string, { trackId: string; isPlaying: boolean; position: number; failed: boolean }>();
@@ -305,6 +311,89 @@ export class PlayerService extends EventEmitter {
             this.castService.pause();
         }
         this.emitStateChange();
+    }
+
+    getDiscoveryAlbumEligibility(album: Album): DiscoveryEligibility {
+        const ownedAlbum = this.scraperService.getDiscoveryOwnedAlbum(album.id);
+        if (!ownedAlbum?.tracks?.length) return 'metadata-only';
+        const playable = ownedAlbum.tracks.some((track) =>
+            track.hasStream !== false && (!!track.streamUrl || this.cacheService.isCached(track.id)),
+        );
+        return playable ? 'native-playable' : 'metadata-only';
+    }
+
+    async applyDiscoveryAlbumAction(
+        albumUrl: unknown,
+        action: DiscoveryAlbumAction,
+        deadlineAt = Date.now() + 20_000,
+    ): Promise<DiscoveryAlbumActionResult> {
+        const normalizedUrl = normalizeBandcampAlbumUrl(albumUrl);
+        if (!normalizedUrl) return { status: 'error', code: 'invalid-url' };
+        if (!isDiscoveryAlbumAction(action)) return { status: 'error', code: 'not-eligible' };
+        if (Date.now() >= deadlineAt) return { status: 'error', code: 'timed-out' };
+        const details = await this.scraperService.getDiscoveryAlbumDetails(normalizedUrl, { deadlineAt });
+        if (details.status === 'error') return details;
+        if (Date.now() >= deadlineAt) return { status: 'error', code: 'timed-out' };
+        const ownedAlbum = this.scraperService.getDiscoveryOwnedAlbum(details.album.id);
+        if (!ownedAlbum?.tracks?.length || this.getDiscoveryAlbumEligibility(details.album) !== 'native-playable') {
+            return { status: 'error', code: 'not-eligible' };
+        }
+        const tracks = ownedAlbum.tracks.filter((track) =>
+            track.hasStream !== false && (!!track.streamUrl || this.cacheService.isCached(track.id)),
+        );
+        if (!tracks.length) return { status: 'error', code: 'not-eligible' };
+        if (Date.now() >= deadlineAt) return { status: 'error', code: 'timed-out' };
+
+        this.markHandoffAction();
+        if (action === 'play-album') {
+            this.clearQueue(false);
+            this.addTracksToQueue(tracks, 'collection');
+            await this.playIndex(0);
+        } else if (action === 'play-next') {
+            this.addTracksToQueue(tracks, 'collection', true);
+        } else {
+            const shouldStartPlayback = this.getQueue().items.length === 0;
+            this.addTracksToQueue(tracks, 'collection');
+            if (shouldStartPlayback) await this.playIndex(0);
+        }
+        return { status: 'ok' };
+    }
+
+    getDiscoveryPlaybackSnapshot(): { trackId: string | null; revision: number; isPlaying: boolean; isCasting: boolean } {
+        return {
+            trackId: this.currentTrack?.id ?? null,
+            revision: this.discoveryPlaybackRevision,
+            isPlaying: this.isPlaying,
+            isCasting: this.isCasting,
+        };
+    }
+
+    async pauseForDiscoveryPreview(expectedTrackId: string, expectedRevision: number, timeoutMs = 3_000): Promise<DiscoveryPreviewOutcome> {
+        const boundedTimeoutMs = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(3_000, Math.floor(timeoutMs))) : 3_000;
+        const deadline = performance.now() + boundedTimeoutMs;
+        if (!expectedTrackId || expectedRevision !== this.discoveryPlaybackRevision || this.currentTrack?.id !== expectedTrackId) {
+            return 'changed';
+        }
+        if (!this.currentTrack) return 'already-idle';
+        if (!this.isPlaying) {
+            const actualPlaying = this.isCasting
+                ? await this.castService.getActualPlaybackState().then(state => state === null ? null : !['PAUSED', 'IDLE'].includes(state))
+                : this.getActualLocalPlaybackStatus(expectedTrackId);
+            if (this.currentTrack?.id !== expectedTrackId || expectedRevision !== this.discoveryPlaybackRevision) return 'changed';
+            if (actualPlaying === false) return 'already-idle';
+            if (actualPlaying === null) return 'unconfirmed';
+        }
+        if (performance.now() >= deadline) return 'unconfirmed';
+
+        this.pause();
+        const confirmationId = this.playbackConfirmationId;
+        const pauseRevision = this.discoveryPlaybackRevision;
+        const confirmationTimeout = Math.max(1, Math.floor(deadline - performance.now()));
+        const confirmed = this.isCasting
+            ? (await this.castService.waitForPlaybackState('PAUSED', confirmationTimeout)) !== null
+            : await this.waitForLocalPlaybackStatus(expectedTrackId, confirmationId, false, confirmationTimeout, false);
+        if (this.currentTrack?.id !== expectedTrackId || this.discoveryPlaybackRevision !== pauseRevision) return 'changed';
+        return confirmed ? 'paused' : 'unconfirmed';
     }
 
     togglePlay(): void {
@@ -602,6 +691,7 @@ export class PlayerService extends EventEmitter {
             this.castService.seek(this.currentTime);
         }
         this.emitTimeUpdate();
+        this.emitStateChange();
         // Emit command to renderer to actually seek the audio element
         this.emit('seek-command', this.currentTime);
     }
@@ -1295,6 +1385,7 @@ export class PlayerService extends EventEmitter {
             },
             isCasting: this.isCasting,
             playbackConfirmationId: this.playbackConfirmationId,
+            discoveryPlaybackRevision: this.discoveryPlaybackRevision,
             castDevice: this.castService.getConnectedDevice() || undefined,
             error: this.error,
         };
@@ -1351,6 +1442,7 @@ export class PlayerService extends EventEmitter {
 
     private markAction(): void {
         this.actionVersion++;
+        this.discoveryPlaybackRevision++;
     }
 
     markHandoffAction(): void {

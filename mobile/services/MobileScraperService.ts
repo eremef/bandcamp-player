@@ -4,6 +4,7 @@ import { mobileAuthService } from './MobileAuthService';
 import { mobileDatabase } from './MobileDatabase';
 import { mobileSimulationService } from './MobileSimulationService';
 import { remoteConfigService } from '@shared/remote-config.service';
+import { normalizeBandcampAlbumUrl } from '@shared/discovery-url';
 
 const RADIO_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -727,6 +728,116 @@ export class MobileScraperService {
             isSimulated: this.cachedCollection.isSimulated
         };
     }
+    /**
+     * Load public Discovery metadata without stream hydration or collection writes.
+     */
+    async getDiscoveryAlbumDetails(albumUrl: string, options: { signal?: AbortSignal; deadlineAt?: number } = {}): Promise<Album | null> {
+        const normalizedInput = normalizeBandcampAlbumUrl(albumUrl);
+        if (!normalizedInput) return null;
+
+        const maximumDeadline = Date.now() + 20_000;
+        const deadline = Number.isFinite(options.deadlineAt) ? Math.min(options.deadlineAt as number, maximumDeadline) : maximumDeadline;
+        const timeoutMs = Math.max(0, deadline - Date.now());
+        if (timeoutMs === 0 || options.signal?.aborted) return null;
+
+        const controller = new AbortController();
+        const abortFromCaller = () => controller.abort();
+        options.signal?.addEventListener('abort', abortFromCaller, { once: true });
+        const timeout = setTimeout(() => controller.abort(), timeoutMs);
+        const config = remoteConfigService.get();
+        let cookies = '';
+        let currentUrl = normalizedInput;
+
+        try {
+            cookies = await mobileAuthService.getCookies().catch(() => '');
+            for (let redirects = 0; redirects <= 5; redirects += 1) {
+                if (controller.signal.aborted || Date.now() >= deadline || !normalizeBandcampAlbumUrl(currentUrl)) return null;
+                const response = await fetch(currentUrl, {
+                    redirect: 'manual',
+                    signal: controller.signal,
+                    headers: { Cookie: cookies, 'User-Agent': config.userAgents.mobile },
+                });
+                if (controller.signal.aborted || Date.now() >= deadline) return null;
+                const responseUrl = response.url || currentUrl;
+                const canonicalResponseUrl = normalizeBandcampAlbumUrl(responseUrl);
+                if (!canonicalResponseUrl) return null;
+                if (response.status >= 300 && response.status < 400) {
+                    const location = response.headers.get('location');
+                    if (!location || redirects === 5) return null;
+                    const nextUrl = new URL(location, responseUrl).toString();
+                    const normalizedNext = normalizeBandcampAlbumUrl(nextUrl);
+                    if (!normalizedNext) return null;
+                    currentUrl = normalizedNext;
+                    continue;
+                }
+                if (!response.ok) return null;
+
+                const html = await response.text();
+                if (controller.signal.aborted || Date.now() >= deadline) return null;
+                const $ = cheerio.load(html);
+                const data = this.extractTralbumData($);
+                if (!data || !Array.isArray(data.trackinfo) || !data.id) return null;
+                if (data.item_type === 'track' && data.album_url) {
+                    const albumUrlValue = new URL(data.album_url, data.url || responseUrl).toString();
+                    const normalizedAlbumUrl = normalizeBandcampAlbumUrl(albumUrlValue);
+                    if (!normalizedAlbumUrl) return null;
+                    currentUrl = normalizedAlbumUrl;
+                    continue;
+                }
+
+                let domArtist = '';
+                for (const selector of config.selectors.album.artistDOM) {
+                    const text = $(selector).text().trim();
+                    if (text) {
+                        domArtist = text.replace(/^by\s+/i, '');
+                        break;
+                    }
+                }
+                const rawArtist = data.artist || data.artist_name || data.band_name || domArtist || 'Unknown Artist';
+                const artist = this.cleanArtistName(rawArtist);
+                const title = String(data.current?.title || data.album_title || $('title').text() || 'Untitled');
+                const artworkUrl = data.art_id
+                    ? config.endpoints.artworkFormat.replace('{art_id}', String(data.art_id))
+                    : '';
+                const tracks: Track[] = data.trackinfo.map((trackInfo: any, index: number) => ({
+                    id: String(trackInfo.track_id || `${data.id}-${index}`),
+                    title: String(trackInfo.title || `Track ${index + 1}`),
+                    artist,
+                    artistId: data.band_id ? String(data.band_id) : undefined,
+                    album: title,
+                    albumId: String(data.id),
+                    duration: Number(trackInfo.duration) || 0,
+                    trackNumber: Number(trackInfo.track_num) || index + 1,
+                    artworkUrl,
+                    streamUrl: '',
+                    bandcampUrl: canonicalResponseUrl,
+                    isCached: false,
+                    hasStream: false,
+                    isPreorderTrack: Boolean(data.is_preorder || data.has_audio === false),
+                }));
+
+                return {
+                    id: String(data.id),
+                    title,
+                    artist,
+                    artistId: data.band_id ? String(data.band_id) : undefined,
+                    artworkUrl,
+                    bandcampUrl: canonicalResponseUrl,
+                    releaseDate: data.current?.release_date,
+                    tracks,
+                    trackCount: tracks.length,
+                    isPreorder: Boolean(data.is_preorder || data.has_audio === false),
+                };
+            }
+            return null;
+        } catch {
+            return null;
+        } finally {
+            clearTimeout(timeout);
+            options.signal?.removeEventListener('abort', abortFromCaller);
+        }
+    }
+
     /**
      * Get full album details including tracks and stream URLs
      */

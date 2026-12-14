@@ -266,6 +266,134 @@ describe('MobileScraperService', () => {
         });
     });
 
+    describe('getDiscoveryAlbumDetails', () => {
+        it('returns read-only metadata and does not request stream URLs', async () => {
+            (mobileAuthService.getCookies as jest.Mock).mockResolvedValue('');
+            const html = `<html><script data-tralbum='{"id": 601, "band_id": 9, "album_title": "Signal Path", "artist": "Fixture Artist", "art_id": 22, "trackinfo": [{"track_id": 1, "title": "First Signal", "file": {"mp3-128": "https://audio.example/stream.mp3"}}]}'></script></html>`;
+            (global.fetch as jest.Mock).mockResolvedValue({
+                ok: true,
+                status: 200,
+                url: 'https://fixture.bandcamp.com/album/signal-path',
+                text: jest.fn().mockResolvedValue(html),
+            });
+
+            const result = await mobileScraperService.getDiscoveryAlbumDetails('https://fixture.bandcamp.com/album/signal-path');
+
+            expect(result?.title).toBe('Signal Path');
+            expect(result?.tracks[0]).toMatchObject({ streamUrl: '', hasStream: false, isPreorderTrack: false });
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+            expect(global.fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: 'manual' }));
+        });
+
+        it('rejects a redirect outside Bandcamp before fetching the target', async () => {
+            (mobileAuthService.getCookies as jest.Mock).mockResolvedValue('');
+            (global.fetch as jest.Mock).mockResolvedValue({
+                ok: false,
+                status: 302,
+                url: 'https://fixture.bandcamp.com/album/signal-path',
+                headers: { get: jest.fn().mockReturnValue('https://outside.example/album/signal-path') },
+            });
+
+            await expect(mobileScraperService.getDiscoveryAlbumDetails('https://fixture.bandcamp.com/album/signal-path')).resolves.toBeNull();
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+        });
+
+        it('follows approved canonical redirects without hydrating streams or writing the collection', async () => {
+            (mobileAuthService.getCookies as jest.Mock).mockResolvedValue('');
+            const oldUrl = 'https://fixture.bandcamp.com/album/old-path';
+            const canonicalUrl = 'https://fixture.bandcamp.com/album/signal-path';
+            const html = `<html><script data-tralbum='{"id": 601, "band_id": 9, "album_title": "Signal Path", "artist": "Fixture Artist", "trackinfo": [{"track_id": 1, "title": "First Signal", "file": {"mp3-128": "https://audio.example/stream.mp3"}}]}'></script></html>`;
+            (global.fetch as jest.Mock)
+                .mockResolvedValueOnce({
+                    ok: false,
+                    status: 302,
+                    url: oldUrl,
+                    headers: { get: jest.fn().mockReturnValue('/album/signal-path?from=discover') },
+                })
+                .mockResolvedValueOnce({
+                    ok: true,
+                    status: 200,
+                    url: canonicalUrl,
+                    text: jest.fn().mockResolvedValue(html),
+                });
+
+            const result = await mobileScraperService.getDiscoveryAlbumDetails(oldUrl);
+
+            expect(result).toMatchObject({
+                id: '601',
+                bandcampUrl: canonicalUrl,
+                tracks: [{ id: '1', streamUrl: '', hasStream: false }],
+            });
+            expect(global.fetch).toHaveBeenNthCalledWith(1, oldUrl, expect.objectContaining({ redirect: 'manual' }));
+            expect(global.fetch).toHaveBeenNthCalledWith(2, canonicalUrl, expect.objectContaining({ redirect: 'manual' }));
+            expect(global.fetch).toHaveBeenCalledTimes(2);
+            expect(mobileDatabase.replaceArtists).not.toHaveBeenCalled();
+            expect(mobileDatabase.saveCollectionCache).not.toHaveBeenCalled();
+            expect(mobileDatabase.saveCollectionGranular).not.toHaveBeenCalled();
+        });
+
+        it('aborts a slow standalone details fetch at its deadline without changing collection state', async () => {
+            (mobileAuthService.getCookies as jest.Mock).mockResolvedValue('');
+            jest.useFakeTimers();
+            let requestSignal: AbortSignal | undefined;
+            (global.fetch as jest.Mock).mockImplementation((_url: string, options: RequestInit) => {
+                requestSignal = options.signal ?? undefined;
+                return new Promise((_resolve, reject) => {
+                    requestSignal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+                });
+            });
+
+            try {
+                const request = mobileScraperService.getDiscoveryAlbumDetails('https://fixture.bandcamp.com/album/signal-path');
+                await jest.advanceTimersByTimeAsync(0);
+                expect(global.fetch).toHaveBeenCalledTimes(1);
+                await jest.advanceTimersByTimeAsync(20_000);
+
+                await expect(request).resolves.toBeNull();
+                expect(requestSignal?.aborted).toBe(true);
+                expect(mobileDatabase.replaceArtists).not.toHaveBeenCalled();
+                expect(mobileDatabase.saveCollectionCache).not.toHaveBeenCalled();
+                expect(mobileDatabase.saveCollectionGranular).not.toHaveBeenCalled();
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        it('aborts standalone details when the active album attempt is superseded', async () => {
+            (mobileAuthService.getCookies as jest.Mock).mockResolvedValue('');
+            jest.useFakeTimers();
+            const externalController = new AbortController();
+            let requestSignal: AbortSignal | undefined;
+            (global.fetch as jest.Mock).mockImplementation((_url: string, options: RequestInit) => {
+                requestSignal = options.signal ?? undefined;
+                return new Promise((_resolve, reject) => {
+                    requestSignal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+                });
+            });
+
+            const loadDiscoveryAlbum = mobileScraperService.getDiscoveryAlbumDetails as unknown as (
+                url: string,
+                options: { signal: AbortSignal },
+            ) => ReturnType<typeof mobileScraperService.getDiscoveryAlbumDetails>;
+            const request = loadDiscoveryAlbum('https://fixture.bandcamp.com/album/signal-path', { signal: externalController.signal });
+            try {
+                await jest.advanceTimersByTimeAsync(0);
+                expect(requestSignal?.aborted).toBe(false);
+                externalController.abort();
+                await jest.advanceTimersByTimeAsync(0);
+
+                expect(requestSignal?.aborted).toBe(true);
+                await expect(request).resolves.toBeNull();
+                expect(mobileDatabase.replaceArtists).not.toHaveBeenCalled();
+                expect(mobileDatabase.saveCollectionCache).not.toHaveBeenCalled();
+                expect(mobileDatabase.saveCollectionGranular).not.toHaveBeenCalled();
+            } finally {
+                if (!requestSignal?.aborted) await jest.advanceTimersByTimeAsync(20_000);
+                jest.useRealTimers();
+            }
+        });
+    });
+
     describe('getRadioStations', () => {
         it('formats Bandcamp publication dates for radio stations', async () => {
             (global.fetch as jest.Mock).mockResolvedValueOnce({

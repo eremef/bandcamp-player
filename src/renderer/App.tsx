@@ -1,11 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useStore, initializeStoreSubscriptions } from "./store/store";
 import { Layout } from "./components/Layout/Layout";
 import { MiniPlayer } from "./components/Player/MiniPlayer";
 import { LoginPrompt } from "./components/Auth/LoginPrompt";
 import "./App.css";
+import { DiscoveryView } from "./components/DiscoveryView";
 
 function App() {
+  const [guestDiscoverOpen, setGuestDiscoverOpen] = useState(false);
   const {
     auth,
     checkSession,
@@ -13,6 +15,7 @@ function App() {
     fetchRadioStations,
     settings,
     isOnline,
+    setView,
   } = useStore();
 
   useEffect(() => {
@@ -62,7 +65,15 @@ function App() {
 
   // Show login prompt if not authenticated
   if (!auth.isAuthenticated) {
-    return <LoginPrompt />;
+    if (guestDiscoverOpen) {
+      return <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
+        <div style={{ padding: "0.6rem 1rem", background: "var(--bg-secondary)", borderBottom: "1px solid var(--border-default)" }}>
+          <button onClick={() => { setView("collection"); setGuestDiscoverOpen(false); }}>Back to sign in</button>
+        </div>
+        <div style={{ display: "flex", flex: 1, minHeight: 0 }}><DiscoveryView /></div>
+      </div>;
+    }
+    return <LoginPrompt onDiscover={() => { setView("discover"); setGuestDiscoverOpen(true); }} />;
   }
 
   // Check for mini-player route

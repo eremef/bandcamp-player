@@ -8,12 +8,15 @@ import { RadioDetailView } from '../Radio/RadioDetailView';
 import { ArtistsView } from '../ArtistsView';
 import { CacheView } from '../Cache/CacheView';
 import styles from './MainContent.module.css';
+import { DiscoveryView } from '../DiscoveryView';
 
 export function MainContent() {
     const { currentView } = useStore();
 
     const renderContent = () => {
         switch (currentView) {
+            case 'discover':
+                return <DiscoveryView />;
             case 'collection':
                 return <CollectionView />;
             case 'album-detail':
@@ -35,5 +38,9 @@ export function MainContent() {
         }
     };
 
-    return <main className={styles.main}>{renderContent()}</main>;
+    return (
+        <main className={styles.main}>
+            {renderContent()}
+        </main>
+    );
 }

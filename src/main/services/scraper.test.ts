@@ -374,6 +374,99 @@ describe("ScraperService", () => {
     });
   });
 
+  describe("getDiscoveryAlbumDetails", () => {
+    const albumHtml = `<html><script>var TralbumData = { id: 202, album_title: "Discovery Album", artist: "Artist", band_id: 303, art_id: 404, trackinfo: [{ track_id: 1, title: "Song", duration: 120, file: { "mp3-128": "https://stream.test/song" } }] };</script></html>`;
+
+    it("follows only validated album redirects and returns read-only metadata", async () => {
+      mockAuthService.getSessionCookies.mockResolvedValue("session=private");
+      mockAxios.get
+        .mockResolvedValueOnce({ status: 301, headers: { location: "https://artist.bandcamp.com/album/canonical?from=discover" } })
+        .mockResolvedValueOnce({ status: 200, data: albumHtml });
+
+      const result = await scraper.getDiscoveryAlbumDetails("https://artist.bandcamp.com/album/alias?from=search");
+
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.album.bandcampUrl).toBe("https://artist.bandcamp.com/album/canonical");
+      expect(result.album.tracks[0].streamUrl).toBe("");
+      expect(result.album.tracks[0].hasStream).toBe(false);
+      expect(mockAxios.get).toHaveBeenCalledTimes(2);
+      expect(mockAxios.get.mock.calls[0][1]).toMatchObject({ maxRedirects: 0, headers: { Cookie: "session=private" } });
+    });
+
+    it("keeps preorder track state separate from native stream eligibility", async () => {
+      const preorderHtml = `<html><script>var TralbumData = { id: 202, album_title: "Preorder Album", artist: "Artist", band_id: 303, is_preorder: true, has_audio: false, trackinfo: [{ track_id: 1, title: "Released Preview", duration: 120, file: { "mp3-128": "https://stream.test/released" } }, { track_id: 2, title: "Unreleased Track", duration: 0, file: null }] };</script></html>`;
+      mockAxios.get.mockResolvedValueOnce({ status: 200, data: preorderHtml });
+
+      const result = await scraper.getDiscoveryAlbumDetails("https://artist.bandcamp.com/album/preorder");
+
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.album.isPreorder).toBe(true);
+      expect(result.album.tracks[0]).toMatchObject({ hasStream: false, isPreorderTrack: false, streamUrl: "" });
+      expect(result.album.tracks[1]).toMatchObject({ hasStream: false, isPreorderTrack: true, streamUrl: "" });
+    });
+
+    it("rejects an external redirect before requesting its target", async () => {
+      mockAxios.get.mockResolvedValueOnce({ status: 302, headers: { location: "https://outside.example/album/redirect" } });
+
+      const result = await scraper.getDiscoveryAlbumDetails("https://artist.bandcamp.com/album/source");
+
+      expect(result).toEqual({ status: "error", code: "load-failed" });
+      expect(mockAxios.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("settles timed out responses even when the transport resolves after its deadline", async () => {
+      mockAxios.get.mockImplementation(() => new Promise(resolve => {
+        setTimeout(() => resolve({ status: 200, data: albumHtml }), 25);
+      }));
+
+      const result = await scraper.getDiscoveryAlbumDetails("https://artist.bandcamp.com/album/slow", {
+        deadlineAt: Date.now() + 10,
+      });
+
+      expect(result).toEqual({ status: "error", code: "timed-out" });
+    });
+
+    it("keeps partial owned discovery details read-only and skips the legacy loader", async () => {
+      const database = { getAlbumCache: vi.fn(), saveAlbumCache: vi.fn() };
+      const discoveryScraper = new ScraperService(mockAuthService, database as any);
+      const partialCollection = {
+        items: [{
+          id: "202",
+          type: "album",
+          purchaseDate: "",
+          token: "token",
+          album: {
+            id: "202",
+            title: "Discovery Album",
+            artist: "Artist",
+            artworkUrl: "",
+            bandcampUrl: "https://artist.bandcamp.com/album/partial",
+            tracks: [],
+            trackCount: 1,
+          },
+        }],
+        totalCount: 1,
+        lastUpdated: "",
+      } as Collection;
+      (discoveryScraper as any).cachedCollection = partialCollection;
+      const legacyLoader = vi.spyOn(discoveryScraper, "getAlbumDetails");
+      mockAxios.get.mockResolvedValueOnce({ status: 200, data: albumHtml });
+
+      const result = await discoveryScraper.getDiscoveryAlbumDetails("https://artist.bandcamp.com/album/partial");
+
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.album.tracks[0].streamUrl).toBe("");
+      expect(result.album.tracks[0].hasStream).toBe(false);
+      expect(legacyLoader).not.toHaveBeenCalled();
+      expect(database.saveAlbumCache).not.toHaveBeenCalled();
+      expect((discoveryScraper as any).cachedCollection).toBe(partialCollection);
+      expect(mockAxios.get).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("getRadioStations", () => {
     it("should fetch and parse radio stations", async () => {
       const mockRadioData = {

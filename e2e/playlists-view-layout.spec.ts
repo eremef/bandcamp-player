@@ -72,8 +72,8 @@ test.describe('Playlists view layout', () => {
                     await expect(card.locator('[class*="cardMeta"]')).toHaveCSS('font-size', smallGrid ? '11px' : '13px');
                     if (mode === 'grid') {
                         const play = card.getByTitle('Play', { exact: true });
-                        await expect(play).toHaveCSS('width', size === 'small' ? '28px' : '48px');
-                        await expect(play).toHaveCSS('height', size === 'small' ? '28px' : '48px');
+                        await expect(play).toHaveCSS('width', size === 'small' ? '34px' : '48px');
+                        await expect(play).toHaveCSS('height', size === 'small' ? '34px' : '48px');
                         await expect(play.locator('svg')).toHaveCSS('width', size === 'small' ? '16px' : '32px');
                     }
                 }

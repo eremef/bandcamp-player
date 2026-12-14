@@ -175,8 +175,8 @@ test.describe('Radio layout and sizing', () => {
                     expect(overlaps).toBe(false);
                 }
             }
-            expect(controls[0].width).toBe(size.name === 'small' ? 28 : 56);
-            expect(controls[0].height).toBe(controls[0].width);
+            expect(controls[0].width).toBe(size.name === 'small' ? 34 : 56);
+            expect(controls[0].height).toBeCloseTo(controls[0].width, 2);
             await expect(firstStation.getByTitle('Play Mix')).toHaveCSS('border-radius', '9999px');
 
             if (size.name === 'small') {

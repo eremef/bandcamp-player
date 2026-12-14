@@ -36,6 +36,7 @@ class WebSocketService {
     private socketOpen = false;
     private isAuthenticated = false;
     private connectionGeneration = 0;
+    private capabilities = new Set<string>();
     private pendingPairing: Map<string, unknown> | null = null;
     private nativeSubscriptions: Array<{ remove: () => void }> = [];
 
@@ -142,6 +143,11 @@ class WebSocketService {
     private handleRawMessage(raw: string): void {
         try {
             const message = JSON.parse(raw);
+            if (message.type === 'capabilities') {
+                this.capabilities = new Set(Array.isArray(message.payload?.capabilities)
+                    ? message.payload.capabilities.filter((value: unknown): value is string => typeof value === 'string')
+                    : []);
+            }
             if (message.type === 'authentication-required') {
                 if (this.credentials) {
                     this.send('authenticate', {
@@ -251,6 +257,7 @@ class WebSocketService {
 
     private handleClose(_code: number, _reason: string): void {
         this.connectionGeneration++;
+        this.capabilities.clear();
         this.pendingPairing = null;
         this.socketOpen = false;
         if (this.isExplicitlyClosed) return;
@@ -297,6 +304,14 @@ class WebSocketService {
         return this.mode === 'safe' ? this.isAuthenticated : this.socketOpen;
     }
 
+    getConnectionGeneration(): number {
+        return this.connectionGeneration;
+    }
+
+    hasCapability(capability: string): boolean {
+        return this.isConnected() && this.capabilities.has(capability);
+    }
+
     on(type: string, handler: MessageHandler) {
         if (!this.listeners[type]) this.listeners[type] = [];
         this.listeners[type].push(handler);
@@ -336,6 +351,7 @@ class WebSocketService {
 
     private closeSocket(): void {
         this.connectionGeneration++;
+        this.capabilities.clear();
         this.pendingPairing = null;
         if (Platform.OS !== 'web') {
             PinnedWebSocket?.close();

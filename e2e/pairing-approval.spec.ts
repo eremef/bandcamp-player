@@ -68,17 +68,19 @@ test.describe('Pairing approval modal', () => {
 
         const dialog = window.getByRole('dialog', { name: 'Approve pairing?' });
         await expect(dialog).toBeVisible();
-        await expect(dialog.getByText('Pixel Phone', { exact: true })).toBeVisible();
+        await expect(dialog.getByRole('textbox', { name: 'Device name' })).toHaveValue('Pixel Phone');
         await expect(dialog.getByText('android · 192.168.1.50', { exact: true })).toBeVisible();
         await expect(dialog.getByRole('button', { name: 'Reject', exact: true })).toBeFocused();
         await window.keyboard.press('Tab');
         await expect(dialog.getByRole('button', { name: 'Approve', exact: true })).toBeFocused();
         await window.keyboard.press('Tab');
+        await expect(dialog.getByRole('textbox', { name: 'Device name' })).toBeFocused();
+        await window.keyboard.press('Tab');
         await expect(dialog.getByRole('button', { name: 'Reject', exact: true })).toBeFocused();
         await window.screenshot({ path: testInfo.outputPath('pairing-approval.png') });
 
         await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
-        await expect(dialog.getByText('Web Browser', { exact: true })).toBeVisible();
+        await expect(dialog.getByRole('textbox', { name: 'Device name' })).toHaveValue('Web Browser');
         await expect(dialog.getByText('web · 192.168.1.60', { exact: true })).toBeVisible();
         await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
         await expect(dialog).toHaveCount(0);
@@ -92,7 +94,7 @@ test.describe('Pairing approval modal', () => {
 
         await window.getByTestId('nav-settings').click();
         const dialog = window.getByRole('dialog', { name: 'Approve pairing?' });
-        await expect(dialog.getByText('Web Browser', { exact: true })).toBeVisible();
+        await expect(dialog.getByRole('textbox', { name: 'Device name' })).toHaveValue('Web Browser');
         await window.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
         await expect(window.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();

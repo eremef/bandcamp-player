@@ -13,6 +13,8 @@ import type {
 } from "../../shared/types";
 import { EventEmitter } from "events";
 import { remoteConfigService } from "../../shared/remote-config.service";
+import { isBandcampBrowseUrl, normalizeBandcampAlbumUrl } from "../../shared/discovery-url";
+import type { DiscoveryAlbumResult } from "../../shared/discovery-album";
 // ============================================================================
 // Bandcamp Scraper Service
 // ============================================================================
@@ -1436,6 +1438,141 @@ export class ScraperService extends EventEmitter {
       console.error("Error fetching album details:", error);
       return null;
     }
+  }
+
+  async getDiscoveryAlbumDetails(
+    albumUrl: unknown,
+    options: { signal?: AbortSignal; deadlineAt?: number } = {},
+  ): Promise<DiscoveryAlbumResult> {
+    const initialUrl = normalizeBandcampAlbumUrl(albumUrl);
+    if (!initialUrl) return { status: "error", code: "invalid-url" };
+
+    const deadlineAt = options.deadlineAt ?? Date.now() + 20_000;
+    let currentUrl = initialUrl;
+    const visited = new Set<string>();
+    const maxRedirects = 5;
+
+    try {
+      const cookies = await this.authService.getSessionCookies();
+      for (let hop = 0; hop <= maxRedirects; hop++) {
+        if (options.signal?.aborted) return { status: "error", code: "load-failed" };
+        if (Date.now() >= deadlineAt) return { status: "error", code: "timed-out" };
+        if (visited.has(currentUrl)) return { status: "error", code: "load-failed" };
+        visited.add(currentUrl);
+
+        const remainingMs = Math.max(1, deadlineAt - Date.now());
+        const response = await this.http.get(currentUrl, {
+          headers: { Cookie: cookies },
+          maxRedirects: 0,
+          timeout: remainingMs,
+          signal: options.signal,
+          validateStatus: () => true,
+        });
+        if (options.signal?.aborted) return { status: "error", code: "load-failed" };
+        if (Date.now() >= deadlineAt) return { status: "error", code: "timed-out" };
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers?.location;
+          if (typeof location !== "string" || hop === maxRedirects) {
+            return { status: "error", code: "load-failed" };
+          }
+          let resolved: string;
+          try {
+            resolved = new URL(location, currentUrl).href;
+          } catch {
+            return { status: "error", code: "load-failed" };
+          }
+          const approvedUrl = normalizeBandcampAlbumUrl(resolved);
+          if (!approvedUrl || !isBandcampBrowseUrl(resolved)) {
+            return { status: "error", code: "load-failed" };
+          }
+          currentUrl = approvedUrl;
+          continue;
+        }
+
+        if (response.status === 404 || response.status === 410) {
+          return { status: "error", code: "unavailable" };
+        }
+        if (response.status < 200 || response.status >= 300) {
+          return { status: "error", code: "load-failed" };
+        }
+
+        const $ = cheerio.load(response.data);
+        const tralbumData = this.extractTralbumData($);
+        if (!tralbumData || tralbumData.item_type === "track") {
+          return { status: "error", code: "unavailable" };
+        }
+
+        let canonicalCandidate = currentUrl;
+        if (typeof tralbumData.url === "string") {
+          try {
+            canonicalCandidate = new URL(tralbumData.url, currentUrl).href;
+          } catch {
+            return { status: "error", code: "load-failed" };
+          }
+        }
+        const canonicalUrl = normalizeBandcampAlbumUrl(canonicalCandidate) ?? currentUrl;
+        if (!isBandcampBrowseUrl(canonicalUrl)) return { status: "error", code: "load-failed" };
+        const config = remoteConfigService.get();
+        const trackInfoList = Array.isArray(tralbumData.trackinfo) ? tralbumData.trackinfo : [];
+        const isPreorderAlbum = tralbumData.is_preorder === true || tralbumData.has_audio === false;
+        const tracks: Track[] = trackInfoList.map((trackInfo: any, index: number) => {
+          const hasPublishedAudio = Boolean(trackInfo.file?.["mp3-128"] || trackInfo.file?.["mp3-v0"]);
+          return {
+            id: String(trackInfo.track_id || `${tralbumData.id}-${index}`),
+            title: typeof trackInfo.title === "string" ? trackInfo.title : "Untitled",
+            artist: this.cleanArtistName(tralbumData.artist),
+            artistId: String(tralbumData.band_id ?? ""),
+            album: tralbumData.current?.title || tralbumData.album_title || "Untitled",
+            albumId: String(tralbumData.id ?? ""),
+            duration: Number(trackInfo.duration) || 0,
+            trackNumber: Number(trackInfo.track_num) || index + 1,
+            artworkUrl: tralbumData.art_id
+              ? config.endpoints.artworkFormat.replace("{art_id}", String(tralbumData.art_id))
+              : "",
+            streamUrl: "",
+            bandcampUrl: canonicalUrl,
+            isCached: false,
+            hasStream: false,
+            isPreorderTrack: isPreorderAlbum && !hasPublishedAudio,
+          };
+        });
+        const album: Album = {
+          id: String(tralbumData.id ?? ""),
+          title: tralbumData.current?.title || tralbumData.album_title || "Untitled",
+          artist: this.cleanArtistName(tralbumData.artist),
+          artistId: String(tralbumData.band_id ?? ""),
+          artworkUrl: tralbumData.art_id
+            ? config.endpoints.artworkFormat.replace("{art_id}", String(tralbumData.art_id))
+            : "",
+          bandcampUrl: canonicalUrl,
+          releaseDate: tralbumData.current?.release_date,
+          tracks,
+          trackCount: tracks.length,
+          isPreorder: isPreorderAlbum,
+        };
+        if (options.signal?.aborted) return { status: "error", code: "load-failed" };
+        if (Date.now() >= deadlineAt) return { status: "error", code: "timed-out" };
+        return { status: "ok", album, eligibility: "metadata-only" };
+      }
+    } catch (error: any) {
+      if (Date.now() >= deadlineAt || error?.code === "ECONNABORTED" || error?.name === "TimeoutError") {
+        return { status: "error", code: "timed-out" };
+      }
+      return { status: "error", code: "load-failed" };
+    }
+
+    return { status: "error", code: "load-failed" };
+  }
+
+  getDiscoveryOwnedAlbum(albumId: string): Album | null {
+    const item = this.cachedCollection?.items.find((candidate) =>
+      candidate.type === "album" && candidate.album?.id === albumId,
+    );
+    if (!item) return null;
+    const cachedAlbum = this.database?.getAlbumCache(albumId)?.data as Album | undefined;
+    if (cachedAlbum?.tracks?.length) return cachedAlbum;
+    return item.album ?? null;
   }
 
   /**

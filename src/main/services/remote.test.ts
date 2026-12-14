@@ -10,6 +10,7 @@ import * as https from 'https';
 import { WebSocketServer } from 'ws';
 import * as fs from 'fs';
 import * as os from 'os';
+import { performance } from 'perf_hooks';
 
 
 // Mock dependencies
@@ -114,6 +115,10 @@ describe('RemoteControlService', () => {
             off: vi.fn(),
             getState: vi.fn().mockReturnValue({ isPlaying: false, currentTime: 0, duration: 0, volume: 1 }),
             getHandoffVersions: vi.fn().mockReturnValue({ queueVersion: 0, actionVersion: 0 }),
+            getDiscoveryPlaybackSnapshot: vi.fn().mockReturnValue({ trackId: 'track-1', revision: 1, isPlaying: true, isCasting: false }),
+            pauseForDiscoveryPreview: vi.fn().mockResolvedValue('paused'),
+            getDiscoveryAlbumEligibility: vi.fn().mockReturnValue('native-playable'),
+            applyDiscoveryAlbumAction: vi.fn().mockResolvedValue({ status: 'ok' }),
             markHandoffAction: vi.fn(),
             getActualLocalPlaybackStatus: vi.fn().mockReturnValue(null),
             getActualCastPlaybackState: vi.fn().mockResolvedValue(null),
@@ -146,6 +151,7 @@ describe('RemoteControlService', () => {
 
         mockScraperService = {
             getAlbumDetails: vi.fn(),
+            getDiscoveryAlbumDetails: vi.fn(),
             fetchCollection: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
             getRadioStations: vi.fn().mockResolvedValue([]),
         } as unknown as ScraperService;
@@ -290,8 +296,9 @@ describe('RemoteControlService', () => {
         it('advertises initial eligibility before the full state and preserves legacy clients', async () => {
             const initial = mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data));
             expect(initial[0]).toMatchObject({ type: 'capabilities', payload: {
-                capabilities: ['queue-handoff-v1', 'queue-handoff-status-v1'],
+                capabilities: ['queue-handoff-v1', 'queue-handoff-status-v1', 'discovery-album-details-v1', 'discovery-preview-pause-v1'],
                 queueHandoffStatus: { queueNonempty: false, hasActiveTrack: false, queueVersion: 0, actionVersion: 0 },
+                discoveryPlaybackRevision: 1,
             } });
             expect(initial[1].type).toBe('state-changed');
             const legacyWs = new EventEmitter() as any;
@@ -327,6 +334,262 @@ describe('RemoteControlService', () => {
             await (remoteService as any).handleMessage(mockWs, { type: 'set-state-subscription', payload: { mode: 'standalone' } }, clientId);
             expect(client.stateSubscription).toBeUndefined();
             expect(mockWs.send).not.toHaveBeenCalled();
+        });
+
+        it('scopes Discovery album results to the requesting authenticated socket and rejects unsafe links', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            const otherWs = new EventEmitter() as any;
+            Object.assign(otherWs, { send: vi.fn(), close: vi.fn(), terminate: vi.fn(), readyState: 1 });
+            mockWss.emit('connection', otherWs, { socket: { remoteAddress: '127.0.0.1' }, headers: { 'user-agent': 'Other' } });
+            const otherClientId = Array.from((remoteService as any).clients.entries() as Iterable<[string, any]>)
+                .find(([, client]: [string, any]) => client.ws === otherWs)?.[0];
+            expect(otherClientId).toBeTruthy();
+
+            const album = {
+                id: 'release-1',
+                title: 'Release',
+                artist: 'Artist',
+                artworkUrl: '',
+                bandcampUrl: 'https://artist.bandcamp.com/album/release',
+                tracks: [],
+                trackCount: 0,
+            };
+            mockScraperService.getDiscoveryAlbumDetails.mockResolvedValue({ status: 'ok', album, eligibility: 'metadata-only' });
+            mockWs.send.mockClear();
+            otherWs.send.mockClear();
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'get-discovery-album',
+                payload: { requestId: 'album-request-1', albumUrl: `${album.bandcampUrl}?from=discover` },
+            }, clientId);
+
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-album-details',
+                payload: {
+                    requestId: 'album-request-1',
+                    status: 'ok',
+                    album,
+                    eligibility: 'native-playable',
+                },
+            });
+            expect(otherWs.send).not.toHaveBeenCalled();
+            expect(mockPlayerService.getDiscoveryAlbumEligibility).toHaveBeenCalledWith(album);
+            expect(mockScraperService.getAlbumDetails).not.toHaveBeenCalled();
+            expect(mockPlayerService.addTracksToQueue).not.toHaveBeenCalled();
+            expect(mockPlayerService.clearQueue).not.toHaveBeenCalled();
+
+            mockWs.send.mockClear();
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'get-discovery-album',
+                payload: { requestId: 'album-request-2', albumUrl: 'https://outside.example/album/release' },
+            }, clientId);
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-album-details',
+                payload: { requestId: 'album-request-2', status: 'error', code: 'invalid-url' },
+            });
+            expect(mockScraperService.getDiscoveryAlbumDetails).toHaveBeenCalledTimes(1);
+        });
+
+        it('returns unavailable details and paired action refusals only to the requesting socket', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            const otherWs = new EventEmitter() as any;
+            Object.assign(otherWs, { send: vi.fn(), close: vi.fn(), terminate: vi.fn(), readyState: 1 });
+            mockWss.emit('connection', otherWs, { socket: { remoteAddress: '127.0.0.1' }, headers: { 'user-agent': 'Other' } });
+            const otherClientId = Array.from((remoteService as any).clients.entries() as Iterable<[string, any]>)
+                .find(([, client]) => client.ws === otherWs)?.[0];
+            expect(otherClientId).toBeTruthy();
+            mockWs.send.mockClear();
+            otherWs.send.mockClear();
+            mockScraperService.getDiscoveryAlbumDetails.mockResolvedValue({ status: 'error', code: 'unavailable' });
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'get-discovery-album',
+                payload: { requestId: 'album-unavailable', albumUrl: 'https://artist.bandcamp.com/album/gone' },
+            }, clientId);
+
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-album-details',
+                payload: { requestId: 'album-unavailable', status: 'error', code: 'unavailable' },
+            });
+            expect(otherWs.send).not.toHaveBeenCalled();
+            expect(mockPlayerService.getDiscoveryAlbumEligibility).not.toHaveBeenCalled();
+
+            mockWs.send.mockClear();
+            mockPlayerService.applyDiscoveryAlbumAction.mockResolvedValue({ status: 'error', code: 'not-eligible' });
+            const startedAt = Date.now();
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'apply-discovery-album-action',
+                payload: {
+                    requestId: 'album-refused',
+                    albumUrl: 'https://artist.bandcamp.com/album/gone',
+                    action: 'queue-album',
+                },
+            }, clientId);
+
+            expect(mockPlayerService.applyDiscoveryAlbumAction).toHaveBeenCalledWith(
+                'https://artist.bandcamp.com/album/gone',
+                'queue-album',
+                expect.any(Number),
+            );
+            const deadlineAt = mockPlayerService.applyDiscoveryAlbumAction.mock.calls[0][2];
+            expect(deadlineAt).toBeGreaterThanOrEqual(startedAt + 19_000);
+            expect(deadlineAt).toBeLessThanOrEqual(Date.now() + 20_000);
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-album-action-result',
+                payload: { requestId: 'album-refused', status: 'error', code: 'not-eligible' },
+            });
+            expect(otherWs.send).not.toHaveBeenCalled();
+            expect(mockPlayerService.addTracksToQueue).not.toHaveBeenCalled();
+            expect(mockPlayerService.clearQueue).not.toHaveBeenCalled();
+            expect(mockScraperService.getAlbumDetails).not.toHaveBeenCalled();
+        });
+
+        it('grants preview pause only for the current revision and consumes the grant once', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            mockWs.send.mockClear();
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'prepare-discovery-preview-pause',
+                payload: { requestId: 'preview-1', expectedTrackId: 'track-1', expectedRevision: 1 },
+            }, clientId);
+            const grantMessage = mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data))
+                .find((message: any) => message.type === 'discovery-preview-pause-grant');
+            expect(grantMessage?.payload.requestId).toBe('preview-1');
+            expect(grantMessage?.payload.grantId).toBeTruthy();
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'pause-for-discovery-preview',
+                payload: { requestId: 'preview-1', grantId: grantMessage.payload.grantId, remainingMs: 3000 },
+            }, clientId);
+            expect(mockPlayerService.pauseForDiscoveryPreview).toHaveBeenCalledWith('track-1', 1, expect.any(Number));
+            expect(mockPlayerService.pauseForDiscoveryPreview.mock.calls[0][2]).toBeLessThanOrEqual(3000);
+            expect(mockPlayerService.pauseForDiscoveryPreview.mock.calls[0][2]).toBeGreaterThan(0);
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-preview-pause-result', payload: { requestId: 'preview-1', outcome: 'paused' },
+            });
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'pause-for-discovery-preview',
+                payload: { requestId: 'preview-1', grantId: grantMessage.payload.grantId, remainingMs: 3000 },
+            }, clientId);
+            expect(mockPlayerService.pauseForDiscoveryPreview).toHaveBeenCalledTimes(1);
+        });
+
+        it('rejects an expired preview grant without dispatching pause', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            mockWs.send.mockClear();
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'prepare-discovery-preview-pause',
+                payload: { requestId: 'preview-expired', expectedTrackId: 'track-1', expectedRevision: 1 },
+            }, clientId);
+            const grantMessage = mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data))
+                .find((message: any) => message.type === 'discovery-preview-pause-grant');
+            const key = `${clientId}:${grantMessage.payload.grantId}`;
+            (remoteService as any).discoveryPreviewGrants.get(key).issuedAt = performance.now() - 4_000;
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'pause-for-discovery-preview',
+                payload: { requestId: 'preview-expired', grantId: grantMessage.payload.grantId, remainingMs: 3000 },
+            }, clientId);
+
+            expect(mockPlayerService.pauseForDiscoveryPreview).not.toHaveBeenCalled();
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-preview-pause-result', payload: { requestId: 'preview-expired', outcome: 'changed' },
+            });
+        });
+
+        it('accepts a fresh post-seek revision and acknowledges only the requesting client', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            const otherWs = new EventEmitter() as any;
+            Object.assign(otherWs, { send: vi.fn(), close: vi.fn(), terminate: vi.fn(), readyState: 1 });
+            mockWss.emit('connection', otherWs, { socket: { remoteAddress: '127.0.0.1' }, headers: { 'user-agent': 'Other' } });
+            mockPlayerService.getDiscoveryPlaybackSnapshot.mockReturnValue({ trackId: 'track-1', revision: 2, isPlaying: true, isCasting: false });
+            mockPlayerService.emit('state-changed', { discoveryPlaybackRevision: 2 });
+            mockWs.send.mockClear();
+            otherWs.send.mockClear();
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'prepare-discovery-preview-pause',
+                payload: { requestId: 'preview-after-seek-current', expectedTrackId: 'track-1', expectedRevision: 2 },
+            }, clientId);
+            const grant = mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data))
+                .find((message: any) => message.type === 'discovery-preview-pause-grant');
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'pause-for-discovery-preview',
+                payload: { requestId: 'preview-after-seek-current', grantId: grant.payload.grantId, remainingMs: 2500 },
+            }, clientId);
+
+            expect(mockPlayerService.pauseForDiscoveryPreview).toHaveBeenCalledWith('track-1', 2, expect.any(Number));
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-preview-pause-result',
+                payload: { requestId: 'preview-after-seek-current', outcome: 'paused' },
+            });
+            expect(otherWs.send).not.toHaveBeenCalled();
+        });
+
+        it('does not retry or report a stale acknowledgement after a timely pause was applied', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            const pauseCompletion: { resolve?: (outcome: 'paused') => void } = {};
+            mockPlayerService.pauseForDiscoveryPreview.mockImplementation(() => new Promise((resolve) => {
+                pauseCompletion.resolve = resolve;
+            }));
+            mockWs.send.mockClear();
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'prepare-discovery-preview-pause',
+                payload: { requestId: 'preview-lost-ack', expectedTrackId: 'track-1', expectedRevision: 1 },
+            }, clientId);
+            const grant = mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data))
+                .find((message: any) => message.type === 'discovery-preview-pause-grant');
+            mockWs.send.mockClear();
+
+            const commit = (remoteService as any).handleMessage(mockWs, {
+                type: 'pause-for-discovery-preview',
+                payload: { requestId: 'preview-lost-ack', grantId: grant.payload.grantId, remainingMs: 2500 },
+            }, clientId);
+            expect(mockPlayerService.pauseForDiscoveryPreview).toHaveBeenCalledOnce();
+            mockWs.readyState = 3;
+            pauseCompletion.resolve?.('paused');
+            await commit;
+
+            expect(mockPlayerService.pauseForDiscoveryPreview).toHaveBeenCalledOnce();
+            expect(mockPlayerService.play).not.toHaveBeenCalled();
+            expect(mockPlayerService.resumeForQueueHandoff).not.toHaveBeenCalled();
+            expect(mockWs.send).not.toHaveBeenCalledWith(expect.stringContaining('discovery-preview-pause-result'));
+        });
+
+        it('invalidates a prepared pause after a seek revision and scopes its result to that client', async () => {
+            const clientId = Array.from((remoteService as any).clients.keys())[0];
+            const otherWs = new EventEmitter() as any;
+            Object.assign(otherWs, { send: vi.fn(), close: vi.fn(), terminate: vi.fn(), readyState: 1 });
+            mockWss.emit('connection', otherWs, { socket: { remoteAddress: '127.0.0.1' }, headers: { 'user-agent': 'Other' } });
+            mockWs.send.mockClear();
+            otherWs.send.mockClear();
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'prepare-discovery-preview-pause',
+                payload: { requestId: 'preview-after-seek', expectedTrackId: 'track-1', expectedRevision: 1 },
+            }, clientId);
+            const grantMessage = mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data))
+                .find((message: any) => message.type === 'discovery-preview-pause-grant');
+            expect(grantMessage?.payload.grantId).toBeTruthy();
+
+            mockPlayerService.getDiscoveryPlaybackSnapshot.mockReturnValue({ trackId: 'track-1', revision: 2, isPlaying: true, isCasting: false });
+            mockPlayerService.emit('state-changed', { discoveryPlaybackRevision: 2 });
+            expect((remoteService as any).discoveryPreviewGrants.size).toBe(0);
+            mockWs.send.mockClear();
+            otherWs.send.mockClear();
+
+            await (remoteService as any).handleMessage(mockWs, {
+                type: 'pause-for-discovery-preview',
+                payload: { requestId: 'preview-after-seek', grantId: grantMessage.payload.grantId, remainingMs: 2500 },
+            }, clientId);
+
+            expect(mockPlayerService.pauseForDiscoveryPreview).not.toHaveBeenCalled();
+            expect(mockWs.send.mock.calls.map(([data]: [string]) => JSON.parse(data)).at(-1)).toEqual({
+                type: 'discovery-preview-pause-result',
+                payload: { requestId: 'preview-after-seek', outcome: 'unconfirmed' },
+            });
+            expect(otherWs.send).not.toHaveBeenCalled();
         });
 
         it('should handle get-collection', async () => {

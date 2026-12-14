@@ -112,6 +112,8 @@ export default function RootLayout() {
                 <Stack.Screen name="scan" options={{ presentation: 'modal' }} />
                 <Stack.Screen name="bandcamp_login" options={{ presentation: 'modal' }} />
                 <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="discover" />
+                <Stack.Screen name="discovery-album" />
                 <Stack.Screen name="album_detail" />
                 <Stack.Screen name="radio_detail" />
                 <Stack.Screen name="about" options={{ presentation: 'modal' }} />

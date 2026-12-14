@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useStore } from '../../store/store';
 import { useShallow } from 'zustand/react/shallow';
 import type { ViewType } from '../../../shared/types';
-import { Library, ListMusic, Radio, Music, User, Settings, Plus, Check, X, Download, Loader2 } from 'lucide-react';
+import { Library, ListMusic, Radio, Music, User, Settings, Plus, Check, X, Download, Loader2, Compass } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
 export function Sidebar() {
@@ -55,6 +55,7 @@ export function Sidebar() {
         { view: 'playlists', label: 'Playlists', icon: <ListMusic size={20} /> },
         { view: 'radio', label: 'Radio', icon: <Radio size={20} /> },
         { view: 'cache', label: 'Offline', icon: <Download size={20} /> },
+        { view: 'discover', label: 'Discover', icon: <Compass size={20} /> },
     ];
 
     return (

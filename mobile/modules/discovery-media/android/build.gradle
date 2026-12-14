@@ -1,0 +1,13 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'xyz.eremef.discoverymedia'
+version = '1.0.0'
+
+android {
+    namespace 'xyz.eremef.discoverymedia'
+}
+
+dependencies {
+    implementation 'com.facebook.react:react-android'
+}

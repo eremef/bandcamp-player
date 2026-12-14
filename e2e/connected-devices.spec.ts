@@ -69,7 +69,7 @@ test.describe('Connected Devices Modal', () => {
 
     test('opens Connected Devices modal showing device list', async ({ window }) => {
         await window.getByText('2 online · 2 paired').click();
-        await expect(window.getByRole('heading', { name: 'Connected Devices' })).toBeVisible({ timeout: 5000 });
+        await expect(window.getByRole('heading', { name: 'Paired Devices' })).toBeVisible({ timeout: 5000 });
 
         const deviceItems = window.locator('[class*="deviceItem"]');
         await expect(deviceItems).toHaveCount(2);
@@ -81,16 +81,16 @@ test.describe('Connected Devices Modal', () => {
 
     test('closes Connected Devices modal via close button', async ({ window }) => {
         await window.getByText('2 online · 2 paired').click();
-        await expect(window.getByRole('heading', { name: 'Connected Devices' })).toBeVisible({ timeout: 5000 });
+        await expect(window.getByRole('heading', { name: 'Paired Devices' })).toBeVisible({ timeout: 5000 });
 
-        const closeButton = window.getByRole('heading', { name: 'Connected Devices' }).locator('xpath=..').getByRole('button');
+        const closeButton = window.getByRole('heading', { name: 'Paired Devices' }).locator('xpath=..').getByRole('button');
         await closeButton.click();
-        await expect(window.getByRole('heading', { name: 'Connected Devices' })).not.toBeVisible({ timeout: 3000 });
+        await expect(window.getByRole('heading', { name: 'Paired Devices' })).not.toBeVisible({ timeout: 3000 });
     });
 
     test('revokes a paired device and refreshes the list', async ({ window }) => {
         await window.getByText('2 online · 2 paired').click();
-        await expect(window.getByRole('heading', { name: 'Connected Devices' })).toBeVisible({ timeout: 5000 });
+        await expect(window.getByRole('heading', { name: 'Paired Devices' })).toBeVisible({ timeout: 5000 });
 
         await expect(window.getByTitle('Revoke pairing')).toHaveCount(2);
         await window.getByTitle('Revoke pairing').first().click();
