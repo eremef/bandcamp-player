@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Image, Pressable, ScrollView, Text, TextInput, useColorScheme, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { ArrowLeft, ExternalLink, RotateCw, Search, X } from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, Search, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BANDCAMP_DISCOVER_URL, getBandcampSearchUrl, isBandcampBrowseUrl, isBandcampResultsUrl } from '@shared/discovery-url';
 import type { DiscoveryPageTheme } from '@shared/discovery-theme';
@@ -260,7 +260,24 @@ export default function DiscoverScreen() {
                     <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} hitSlop={8}>
                         <ArrowLeft color={colors.text} size={22} />
                     </Pressable>
-                    <Text style={{ color: colors.text, fontSize: 18, fontWeight: '700', flex: 1 }}>Discover Bandcamp</Text>
+                    <Pressable accessibilityRole="button" onPress={() => {
+                        setSearchFilter('all');
+                        navigate(BANDCAMP_DISCOVER_URL);
+                    }} style={buttonStyle}>
+                        <Text style={buttonTextStyle}>Discover</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goBack()} style={buttonStyle}>
+                        <ArrowLeft color={colors.text} size={15} />
+                    </Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goForward()} style={buttonStyle}>
+                        <ArrowRight color={colors.text} size={15} />
+                    </Pressable>
+                    <Pressable accessibilityRole="button" disabled={catalogSearch?.status === 'loading'} onPress={() => catalogSearch ? void submitSearch(catalogSearch.filter) : browser.current?.reload()} style={[buttonStyle, catalogSearch?.status === 'loading' && { opacity: 0.5 }]}>
+                        <RotateCw color={colors.text} size={15} />
+                    </Pressable>
+                    <Pressable accessibilityRole="button" disabled={!!catalogSearch} onPress={openInBrowser} style={[buttonStyle, catalogSearch && { opacity: 0.5 }]}>
+                        <ExternalLink color={colors.text} size={15} />
+                    </Pressable>
                     {(catalogSearch ? catalogSearch.status === "loading" : loading) && <ActivityIndicator color={colors.accent} size="small" />}
                 </View>
                 <View style={{ flexDirection: 'row', gap: 7 }}>
@@ -275,7 +292,7 @@ export default function DiscoverScreen() {
                         }}
                         onSubmitEditing={() => void submitSearch(searchFilter)}
                         returnKeyType="search"
-                        placeholder="Artist, album, track, or label"
+                        placeholder="Search by artist, album, track, or label"
                         placeholderTextColor={colors.textSecondary}
                         style={{ flex: 1, color: colors.text, backgroundColor: colors.input, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14 }}
                     />
@@ -298,23 +315,6 @@ export default function DiscoverScreen() {
                 {catalogNotice ? <View accessibilityRole="alert" style={{ padding: 8, borderRadius: 8, backgroundColor: colors.card }}>
                     <Text style={{ color: colors.text }}>{catalogNotice}</Text>
                 </View> : null}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7 }}>
-                    <Pressable accessibilityRole="button" onPress={() => {
-                        setSearchFilter('all');
-                        navigate(BANDCAMP_DISCOVER_URL);
-                    }} style={buttonStyle}>
-                        <Text style={buttonTextStyle}>Browse</Text>
-                    </Pressable>
-                    <Pressable accessibilityRole="button" onPress={() => catalogSearch ? closeCatalogSearch() : browser.current?.goBack()} style={buttonStyle}>
-                        <ArrowLeft color={colors.text} size={15} /><Text style={buttonTextStyle}>{catalogSearch ? 'Return to page' : 'Page back'}</Text>
-                    </Pressable>
-                    <Pressable accessibilityRole="button" disabled={catalogSearch?.status === 'loading'} onPress={() => catalogSearch ? void submitSearch(catalogSearch.filter) : browser.current?.reload()} style={[buttonStyle, catalogSearch?.status === 'loading' && { opacity: 0.5 }]}>
-                        <RotateCw color={colors.text} size={15} /><Text style={buttonTextStyle}>Reload</Text>
-                    </Pressable>
-                    <Pressable accessibilityRole="button" disabled={!!catalogSearch} onPress={openInBrowser} style={[buttonStyle, catalogSearch && { opacity: 0.5 }]}>
-                        <ExternalLink color={colors.text} size={15} /><Text style={buttonTextStyle}>Open in browser</Text>
-                    </Pressable>
-                </ScrollView>
                 {failedUrl && (
                     <View accessibilityRole="alert" style={{ padding: 10, borderRadius: 8, backgroundColor: colors.card, gap: 7 }}>
                         <Text style={{ color: colors.text }}>Bandcamp could not load this page.</Text>

@@ -264,6 +264,7 @@ export interface DiscoveryBrowserHandle {
     navigateTo: (url: string) => boolean;
     goBack: () => void;
     goBackTo: (url: string) => Promise<boolean>;
+    goForward: () => void;
     canGoBack: () => boolean;
     reload: () => void;
     stopPreview: () => Promise<'stopped' | 'unconfirmed'>;
@@ -421,6 +422,7 @@ export const DiscoveryBrowser = forwardRef<DiscoveryBrowserHandle, DiscoveryBrow
         navigateTo,
         goBack: () => webView.current?.goBack(),
         goBackTo,
+        goForward: () => webView.current?.goForward(),
         canGoBack: () => canGoBackRef.current,
         reload: () => webView.current?.reload(),
         stopPreview,
