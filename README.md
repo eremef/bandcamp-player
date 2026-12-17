@@ -78,7 +78,7 @@ Feature-rich Electron desktop application for playing Bandcamp music with fan ac
 - 🔄 **Auto-Updates** - Stay updated with the latest versions
 - 📜 **Daily Logging & Retention** - Automatically logs main and renderer process outputs to daily log files (`main-YYYY-MM-DD.log`, `renderer-YYYY-MM-DD.log`) with automated 14-day retention cleanup
 
-> **Note**: The applications have been tested primarily on Windows 11 and Android 14. Linux, and macOS builds are available but experimental.
+> **Note**: The applications have been tested primarily on Windows 11 and Android 14. Linux, and macOS builds are available but experimental. For iOS, you must build and test it yourself - there's possibility it will work ;)
 >
 > **macOS Note ("Damaged and can't be opened")**: Because the releases are not signed with a paid Apple Developer certificate, macOS Gatekeeper may mark downloaded arm64/Intel apps with quarantine flags (`"Beta Player" is damaged and can't be opened`). To install the app, remove the quarantine attribute via Terminal:
 >
