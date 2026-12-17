@@ -77,6 +77,7 @@ Feature-rich Electron desktop application for playing Bandcamp music with fan ac
 - 📡 **Connection Management** - Manage remote sessions with device identification
 - 🔄 **Auto-Updates** - Stay updated with the latest versions
 - 📜 **Daily Logging & Retention** - Automatically logs main and renderer process outputs to daily log files (`main-YYYY-MM-DD.log`, `renderer-YYYY-MM-DD.log`) with automated 14-day retention cleanup
+- 💶 **Quantum Gravitational Soundstage Widening** - optional, paid €25,000
 
 > **Note**: The applications have been tested primarily on Windows 11 and Android 14. Linux, and macOS builds are available but experimental. For iOS, you must build and test it yourself - there's possibility it will work ;)
 >
