@@ -108,39 +108,6 @@ Feature-rich Electron desktop application for playing Bandcamp music with fan ac
 - **chromecast-api** - Casting support
 - **Electron Updater** - Auto-update support
 
-### Getting Started
-
-#### Prerequisites
-
-- Node.js 18+
-- npm or yarn
-
-#### Installation
-
-```bash
-# Clone the repository
-cd Bandcamp-player
-
-# Install dependencies (automatically runs native rebuilds)
-npm install
-
-# Run in development mode (starts watchers + Electron)
-npm run dev
-
-# Run in simulation mode (mocks 5000 items + errors)
-npm run dev:large
-```
-
-#### Building
-
-```bash
-# Build for production
-npm run build
-
-# Create an installer package (runs tests + build + electron-builder)
-npm run package
-```
-
 ### Settings & Configuration
 
 #### Application Settings
@@ -315,32 +282,6 @@ Tap an icon to start playback on the destination and pause the source. Press and
 - **Android SDK** with **CMake 3.22.1** installed.
 - **Android NDK** (Side-by-side versions).
 
-#### **Build Android**
-
-   ```properties
-   # Configure SDK Create a local.properties file in mobile/android/ pointing to your SDK:
-   sdk.dir=C:\\Users\\<user>\\AppData\\Local\\Android\\Sdk
-   ```
-
-   ```bash
-   cd mobile
-   npm install
-   
-   # Build and run on connected Android device/emulator
-   npm run android:build
-   ```
-
-#### **Build iOS** (macOS only)
-
-   ```bash
-   cd mobile
-   npm install
-   npx expo prebuild --platform ios
-   
-   # Open in Xcode and build
-   open ios/BandcampRemote.xcworkspace
-   ```
-
 ### Project Structure
 
 ```text
@@ -394,7 +335,7 @@ mobile/
 
 ## Legal concerns
 
-Since the application only allows users to stream and cache music they have already collected, I don't see any risk in using it. Below is Bandcamp's stance on much more questionable behaviors for comparison:
+Since the application only allows users to stream and cache music they have already collected or wishlisted, I don't see any risk in using it. Below is Bandcamp's stance on much more questionable behaviors for comparison:
 
 <https://get.bandcamp.help/hc/en-us/articles/23020694039575-I-heard-you-can-steal-music-on-Bandcamp-What-are-you-doing-about-this>
 
