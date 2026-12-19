@@ -51,7 +51,9 @@ Feature-rich Electron desktop application for playing Bandcamp music with fan ac
 - 🎵 **Collection Browser** - Browse and play your purchased Bandcamp music
 - 🔍 **Smart Search & Filters** - Filter by title/artist and toggle between Albums, Tracks, Wishlist, and Downloaded only
 - 📋 **Queue Management** - Manage your playback queue with drag-and-drop reordering
+- 🧭 **Built-in Bandcamp Discover and search** - For discovering and searching music without leaving the player. Search function is more precise than Bandcamp's.
 - 🔀 **Shuffle & Repeat** - Various playback modes
+- 🧭 **Built-in Bandcamp Discover and search** - For discovering and searching music without leaving the player. Search function is more precise than Bandcamp's.
 - 🔊 **Natural Volume Control** - Exponential volume scaling for precise control at lower levels
 - 🔗 **Gapless Playback** - Uninterrupted transitions between tracks
 - 🎼 **Crossfade Support** - Smoothly blend tracks with adjustable duration
