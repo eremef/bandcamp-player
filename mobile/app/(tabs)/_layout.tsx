@@ -15,7 +15,7 @@ function createTabLabel(label: string) {
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.85}
-            style={{ color, fontSize: 12, lineHeight: 13, textAlign: 'center', width: '125%' }}
+            style={{ color, fontSize: 11, lineHeight: 13, textAlign: 'center', width: '125%' }}
         >
             {label}
         </Text>;

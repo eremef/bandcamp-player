@@ -613,8 +613,10 @@ function isUsableRemoteSnapshot(value: unknown): boolean {
         !((item as Record<string, unknown>).track && typeof (item as Record<string, unknown>).track === 'object') ||
         typeof ((item as Record<string, unknown>).track as Record<string, unknown>)?.id !== 'string')) return false;
     if (items.length === 0) return queue.currentIndex === -1 && snapshot.currentTrack == null && !snapshot.isPlaying;
+    if (snapshot.currentTrack == null) {
+        return !snapshot.isPlaying && (queue.currentIndex === -1 || queue.currentIndex === items.length);
+    }
     if ((queue.currentIndex as number) < -1 || (queue.currentIndex as number) >= items.length) return false;
-    if (snapshot.currentTrack == null) return queue.currentIndex === -1 && !snapshot.isPlaying;
     if (typeof snapshot.currentTrack !== 'object') return false;
     const currentTrackId = (snapshot.currentTrack as Record<string, unknown>).id;
     if (typeof currentTrackId !== 'string' || !currentTrackId) return false;

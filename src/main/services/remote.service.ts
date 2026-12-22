@@ -392,7 +392,7 @@ export class RemoteControlService extends EventEmitter {
                     }
                     if (SERIALIZED_MESSAGE_TYPES.has(message.type)) {
                         playlistChain = playlistChain.then(() =>
-                            this.handleMessage(ws, message, clientId).catch((err) =>
+                            this.handleMessage(ws, message, clientId).catch(() =>
                                 console.error('[RemoteService] Error handling remote message.')
                             )
                         );

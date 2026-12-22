@@ -133,6 +133,27 @@ describe('WebSocketService', () => {
         expect(ready).toHaveBeenCalledTimes(1);
     });
 
+    it('connects after the desktop queue finishes and retains its tracks', async () => {
+        const status = jest.fn();
+        const state = jest.fn();
+        webSocketService.on('connection-status', status);
+        webSocketService.on('state-changed', state);
+        await connectUnsafe(8080, false);
+        const socket = (webSocketService as any).ws as MockWebSocket;
+        const finishedState = {
+            ...emptyState(),
+            queue: { items: [{ id: 'item-1', track: { id: 'track-1' } }], currentIndex: 1 },
+        };
+
+        socket.onmessage({ data: JSON.stringify({ type: 'state-changed', payload: { ...finishedState, isPlaying: true } }) });
+        expect(webSocketService.isConnected()).toBe(false);
+        expect(state).not.toHaveBeenCalled();
+
+        socket.onmessage({ data: JSON.stringify({ type: 'state-changed', payload: finishedState }) });
+        expect(status).toHaveBeenLastCalledWith('connected');
+        expect(state).toHaveBeenCalledWith(finishedState);
+    });
+
     it('buffers capabilities until a usable playback and queue snapshot arrives', async () => {
         const events: string[] = [];
         webSocketService.on('capabilities', () => events.push('capabilities'));

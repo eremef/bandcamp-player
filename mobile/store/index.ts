@@ -3496,7 +3496,7 @@ async function syncRemoteMirrorPosition(target: RemoteSeekTarget): Promise<void>
             lastRemoteMirrorSeek = { ...next, startedAt: Date.now() };
             try {
                 await TrackPlayer.seekTo(next.position);
-            } catch (error) {
+            } catch {
                 console.warn('[RemoteMode] Failed to seek mirrored playback.');
             }
             if (generation !== remoteMirrorGeneration) break;
@@ -3804,12 +3804,12 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
             if (isDead && isBackground) {
                 console.log('[RemoteMode] Ignoring play command from desktop: app is in background and foreground service is dead');
             } else {
-                void TrackPlayer.play().catch(error => {
+                void TrackPlayer.play().catch(() => {
                     console.warn('[RemoteMode] Failed to resume mirrored playback.');
                 });
             }
         } else {
-            void TrackPlayer.pause().catch(error => {
+            void TrackPlayer.pause().catch(() => {
                 console.warn('[RemoteMode] Failed to pause mirrored playback.');
             });
         }
