@@ -200,7 +200,7 @@ export class RemoteControlService extends EventEmitter {
                         id: trackToPlay.id || resolvedTrack.id
                     };
                 }
-            } catch (e) {
+            } catch {
                 console.error('[RemoteService] Failed to resolve track stream.');
                 return null;
             }
@@ -400,7 +400,7 @@ export class RemoteControlService extends EventEmitter {
                     } else {
                         await this.handleMessage(ws, message, clientId);
                     }
-                } catch (err) {
+                } catch {
                     console.error('[RemoteService] Error handling remote message.');
                 }
             });
@@ -1356,7 +1356,7 @@ export class RemoteControlService extends EventEmitter {
                         limit: payload?.limit ? limit : collection.items.length
                     };
                     this.sendToClient(ws, 'collection-data', simplifiedCollection);
-                } catch (e) {
+                } catch {
                     console.error('[RemoteService] Error processing collection request.');
                     this.sendToClient(ws, 'error', { message: 'Failed to fetch collection' });
                 }
@@ -1401,7 +1401,7 @@ export class RemoteControlService extends EventEmitter {
                     };
 
                     this.sendToClient(ws, 'artist-collection-data', artistCollection);
-                } catch (e) {
+                } catch {
                     console.error('[RemoteService] Error processing artist collection request.');
                     this.sendToClient(ws, 'error', { message: 'Failed to fetch artist collection' });
                 }
@@ -1411,7 +1411,7 @@ export class RemoteControlService extends EventEmitter {
                 try {
                     const stations = await this.scraperService.getRadioStations();
                     this.sendToClient(ws, 'radio-data', stations);
-                } catch (e) {
+                } catch {
                     console.error('[RemoteService] Error processing radio station request.');
                 }
                 break;
@@ -1443,7 +1443,7 @@ export class RemoteControlService extends EventEmitter {
                 try {
                     const playlists = await this.scraperService.fetchBandcampPlaylists();
                     this.sendToClient(ws, 'bandcamp-playlists-data', playlists);
-                } catch (e) {
+                } catch {
                     console.error('[RemoteService] Error processing playlist request.');
                 }
                 break;
@@ -1452,7 +1452,7 @@ export class RemoteControlService extends EventEmitter {
                 try {
                     const artists = this.database.getArtists();
                     this.sendToClient(ws, 'artists-data', artists);
-                } catch (e) {
+                } catch {
                     console.error('[RemoteService] Error processing artist request.');
                 }
                 break;
@@ -1644,7 +1644,7 @@ export class RemoteControlService extends EventEmitter {
                     } else {
                         console.error('[RemoteService] Failed to fetch album details or no tracks');
                     }
-                } catch (e) {
+                } catch {
                     console.error('[RemoteService] Error processing add-album-to-queue request.');
                 }
                 break;
@@ -2575,12 +2575,12 @@ export class RemoteControlService extends EventEmitter {
                         : (data ??= JSON.stringify({ type, payload }));
                     try {
                         client.ws.send(outgoing);
-                    } catch (err) {
+                    } catch {
                         console.error('[RemoteService] Error sending remote update.');
                     }
                 }
             });
-        } catch (e) {
+        } catch {
             console.error('[RemoteService] Error preparing remote update.');
         }
     }
