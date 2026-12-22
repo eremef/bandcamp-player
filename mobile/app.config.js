@@ -23,6 +23,12 @@ module.exports = {
       bundleIdentifier: 'xyz.eremef.beta',
       infoPlist: {
         UIBackgroundModes: ['audio'],
+        NSLocalNetworkUsageDescription: 'Beta Player uses your local network to reconnect to your paired desktop.',
+        NSBonjourServices: ['_beta-remote._tcp'],
+        NSLocationWhenInUseUsageDescription: 'Allow Wi-Fi name access to safely limit automatic reconnection in unencrypted mode.',
+      },
+      entitlements: {
+        'com.apple.developer.networking.wifi-info': true,
       },
     },
     android: {
@@ -31,6 +37,8 @@ module.exports = {
       permissions: [
         'INTERNET',
         'ACCESS_NETWORK_STATE',
+        'ACCESS_WIFI_STATE',
+        'ACCESS_FINE_LOCATION',
         'POST_NOTIFICATIONS',
         'FOREGROUND_SERVICE',
         'FOREGROUND_SERVICE_MEDIA_PLAYBACK',

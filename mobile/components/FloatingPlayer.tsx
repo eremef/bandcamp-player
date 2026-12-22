@@ -26,6 +26,8 @@ export function FloatingPlayer() {
     const {
         currentTrack,
         isPlaying,
+        mode,
+        connectionStatus,
         floatingPlayerEnabled,
         play,
         pause,
@@ -180,7 +182,7 @@ export function FloatingPlayer() {
     });
 
     const DISALLOWED_PATHS = '/player';
-    if (!floatingPlayerEnabled || !isLoaded || DISALLOWED_PATHS.includes(pathname)) {
+    if (!floatingPlayerEnabled || !isLoaded || DISALLOWED_PATHS.includes(pathname) || (mode === 'remote' && connectionStatus !== 'connected')) {
         return null;
     }
 

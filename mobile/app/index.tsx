@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Switch, Alert, Keyboard, KeyboardAvoidingView, Platform } from 'react-native';
+import { useState, useEffect, useRef } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Switch, Alert, Keyboard, KeyboardAvoidingView, Platform, PermissionsAndroid } from 'react-native';
 import { useStore } from '../store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Wifi, AlertCircle, Globe, LogIn, Camera, Compass } from 'lucide-react-native';
@@ -9,11 +9,13 @@ import { webSocketService } from '../services/WebSocketService';
 import { loadRemoteSecurityMode, saveRemoteSecurityMode } from '../services/remote-security-mode';
 import type { RemoteSecurityMode } from '../services/remote-security-mode';
 import { isLanIpv4, parseRemotePairingTicket } from '@shared/remote-pairing-ticket';
+import { remoteRecoveryService } from '../services/remote-recovery';
+import { RemoteNetwork } from '../modules/remote-network';
 
 export default function ConnectScreen() {
     const insets = useSafeAreaInsets();
     const {
-        connect, disconnect, setHostIp, hostIp, connectionStatus, recentIps, autoConnect, removeRecentIp, startScan, isScanning,
+        connect, disconnectRemote, setHostIp, hostIp, connectionStatus, recentIps, autoConnect, removeRecentIp, startScan, isScanning,
         mode, setMode, auth
     } = useStore();
     const colors = useTheme();
@@ -25,6 +27,8 @@ export default function ConnectScreen() {
     const [showManualPairing, setShowManualPairing] = useState(false);
     const [connectionError, setConnectionError] = useState('');
     const [keyboardVisible, setKeyboardVisible] = useState(false);
+    const [recoverySnapshot, setRecoverySnapshot] = useState(() => remoteRecoveryService.getSnapshot());
+    const manualAttempt = useRef(false);
 
     useEffect(() => {
         // Attempt auto-connect on mount
@@ -45,8 +49,27 @@ export default function ConnectScreen() {
         setIpInput(hostIp);
     }, [hostIp]);
 
-    useEffect(() => webSocketService.on('connection-error', (message: string) => {
-        setConnectionError(message);
+    useEffect(() => {
+        const errorSubscription = webSocketService.on('connection-error', (message: string) => {
+            if (manualAttempt.current) setConnectionError(message);
+        });
+        const readySubscription = webSocketService.on('connection-ready', () => {
+            manualAttempt.current = false;
+            setConnectionError('');
+        });
+        const failureSubscription = webSocketService.on('connection-failed', () => {
+            manualAttempt.current = false;
+        });
+        return () => {
+            errorSubscription();
+            readySubscription();
+            failureSubscription();
+            manualAttempt.current = false;
+        };
+    }, []);
+
+    useEffect(() => remoteRecoveryService.subscribe(() => {
+        setRecoverySnapshot(remoteRecoveryService.getSnapshot());
     }), []);
 
     useEffect(() => {
@@ -74,8 +97,14 @@ export default function ConnectScreen() {
         }
     }, [connectionStatus, mode, auth.isAuthenticated, isAutoConnecting, router]);
 
-    const handleConnect = (ip?: string) => {
+    const handleConnect = async (ip?: string) => {
         setConnectionError('');
+
+        const beginManualConnection = (host: string, options: Parameters<typeof connect>[1]) => {
+            manualAttempt.current = true;
+            setHostIp(host);
+            void connect(host, options);
+        };
 
         if (securityMode === 'safe' && !ip) {
             const entry = pairingCode.trim();
@@ -83,8 +112,7 @@ export default function ConnectScreen() {
 
             if (ticket) {
                 setIpInput(ticket.host);
-                setHostIp(ticket.host);
-                connect(ticket.host, {
+                beginManualConnection(ticket.host, {
                     mode: 'safe',
                     port: ticket.port,
                     pairingCode: ticket.code,
@@ -99,8 +127,7 @@ export default function ConnectScreen() {
                 return;
             }
 
-            setHostIp(targetIp);
-            connect(targetIp, { mode: 'safe' });
+            beginManualConnection(targetIp, { mode: 'safe' });
             return;
         }
 
@@ -110,8 +137,21 @@ export default function ConnectScreen() {
             return;
         }
 
-        setHostIp(targetIp);
-        connect(targetIp, { mode: securityMode });
+        if (securityMode === 'unsafe') {
+            remoteRecoveryService.beginManualSelection();
+            if (Platform.OS === 'android') {
+                await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION, {
+                    title: 'Allow Wi-Fi identity access',
+                    message: 'Beta Player uses the Wi-Fi name to limit automatic reconnection to the network selected for this desktop.',
+                    buttonPositive: 'Allow',
+                    buttonNegative: 'Continue without automatic recovery',
+                });
+            } else if (Platform.OS === 'ios') {
+                await RemoteNetwork?.requestWifiIdentityPermission?.();
+            }
+        }
+
+        beginManualConnection(targetIp, { mode: securityMode });
     };
 
     const updateSecurityMode = async (newMode: RemoteSecurityMode) => {
@@ -160,16 +200,43 @@ export default function ConnectScreen() {
     };
 
     if (isAutoConnecting) {
+        const targetHost = recoverySnapshot.targetHost || hostIp;
         return (
             <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
                 <View style={styles.content}>
                     <ActivityIndicator size="large" color={colors.accent} />
-                    <Text style={[styles.subtitle, { marginTop: 20, color: colors.textSecondary }]}>Auto-connecting...</Text>
-                    <TouchableOpacity onPress={() => {
+                    <Text accessibilityLiveRegion="polite" style={[styles.subtitle, { marginTop: 20, color: colors.textSecondary }]}>
+                        {targetHost ? `Connecting to ${targetHost}…` : 'Restoring the saved remote connection…'}
+                    </Text>
+                    {recoverySnapshot.stopPersistenceNeedsRepair && (
+                        <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel="Retry saving remote disconnect"
+                            onPress={() => void remoteRecoveryService.retryStopPersistence()}
+                            style={{ marginTop: 12 }}
+                        >
+                            <Text style={{ color: colors.accent }}>Retry saving Disconnect</Text>
+                        </TouchableOpacity>
+                    )}
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Connect to a desktop manually"
+                        onPress={() => {
+                            setIsAutoConnecting(false);
+                            setShowManualPairing(true);
+                        }}
+                        style={{ marginTop: 12 }}
+                    >
+                        <Text style={{ color: colors.accent }}>Connect manually</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Disconnect remote desktop"
+                        onPress={() => {
                         setIsAutoConnecting(false);
-                        disconnect();
+                        void disconnectRemote();
                     }}>
-                        <Text style={{ color: colors.accent, marginTop: 20 }}>Cancel</Text>
+                        <Text style={{ color: '#ff4444', marginTop: 20 }}>Disconnect</Text>
                     </TouchableOpacity>
                 </View>
             </View>
@@ -247,10 +314,49 @@ export default function ConnectScreen() {
 
                     {mode === 'remote' ? (
                         <View style={{ width: '100%', alignItems: 'center' }}>
+                            {recoverySnapshot.status !== 'idle' && recoverySnapshot.status !== 'ready' && (
+                                <View style={{ width: '100%', alignItems: 'center', marginBottom: 16 }}>
+                                    {!!(recoverySnapshot.targetHost || hostIp) && (
+                                        <Text style={[styles.sectionLabel, { color: colors.textSecondary, marginBottom: 8 }]}>
+                                            Target desktop: {recoverySnapshot.targetHost || hostIp}
+                                        </Text>
+                                    )}
+                                    <Text accessibilityLiveRegion="polite" style={[styles.sectionLabel, { color: colors.textSecondary, marginBottom: 8 }]}>
+                                        {recoverySnapshot.status === 'stopped'
+                                            ? 'Disconnected. Automatic reconnection is off.'
+                                            : recoverySnapshot.message || 'Remote connection status updated.'}
+                                    </Text>
+                                    {recoverySnapshot.stopPersistenceNeedsRepair && (
+                                        <TouchableOpacity
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Retry saving remote disconnect"
+                                            onPress={() => void remoteRecoveryService.retryStopPersistence()}
+                                            style={{ marginBottom: 8 }}
+                                        >
+                                            <Text style={{ color: colors.accent }}>Retry saving Disconnect</Text>
+                                        </TouchableOpacity>
+                                    )}
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        accessibilityLabel="Connect to a desktop manually"
+                                        onPress={() => setShowManualPairing(true)}
+                                        style={{ marginBottom: 8 }}
+                                    >
+                                        <Text style={{ color: colors.accent }}>Connect manually</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        accessibilityRole="button"
+                                        accessibilityLabel="Disconnect remote desktop"
+                                        onPress={() => void disconnectRemote()}
+                                    >
+                                        <Text style={{ color: '#ff4444', fontWeight: '600' }}>Disconnect</Text>
+                                    </TouchableOpacity>
+                                </View>
+                            )}
                             {webSocketService.isConnected() ? (
                                 <View style={{ width: '100%', alignItems: 'center' }}>
                                     <Text style={[styles.sectionLabel, { color: colors.textSecondary, marginBottom: 24 }]}>
-                                        Connected to {hostIp}
+                                        Connected to {recoverySnapshot.targetHost || hostIp}
                                     </Text>
                                     <TouchableOpacity
                                         style={[styles.button, { backgroundColor: colors.accent }]}
@@ -261,7 +367,7 @@ export default function ConnectScreen() {
 
                                     <TouchableOpacity
                                         style={{ marginTop: 24 }}
-                                        onPress={() => disconnect()}
+                                        onPress={() => void disconnectRemote()}
                                     >
                                         <Text style={{ color: '#ff4444', fontWeight: '600' }}>Disconnect</Text>
                                     </TouchableOpacity>
@@ -334,6 +440,7 @@ export default function ConnectScreen() {
                                         </View>
                                     ) : (
                                         <View style={styles.unsafeSection}>
+                                            <Text style={[styles.sectionLabel, { color: colors.textSecondary, marginBottom: 8 }]}>Automatic recovery requires the same Wi-Fi name and local network range. If this information is unavailable, you can still connect manually.</Text>
                                             <TextInput
                                                 style={[styles.input, keyboardVisible && styles.keyboardInput, { backgroundColor: colors.input, color: colors.text, borderColor: colors.border, marginBottom: 8, }]}
                                                 placeholder="Desktop IP address (e.g. 192.168.1.x)"
@@ -395,6 +502,8 @@ export default function ConnectScreen() {
                                                     <TouchableOpacity
                                                         style={styles.removeRecent}
                                                         onPress={() => removeRecentIp(ip)}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={ip === hostIp ? 'Forget saved desktop' : `Remove recent desktop ${ip}`}
                                                     >
                                                         <Text style={[styles.removeRecentText, { color: colors.textSecondary }]}>×</Text>
                                                     </TouchableOpacity>

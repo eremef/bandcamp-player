@@ -7,6 +7,7 @@ import { Database } from '../database/database';
 import { EventEmitter } from 'events';
 import * as http from 'http';
 import * as https from 'https';
+import * as dgram from 'dgram';
 import { WebSocketServer } from 'ws';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -82,6 +83,19 @@ vi.mock('./remote-tls.service', () => ({
     },
 }));
 
+const advertisementState = vi.hoisted(() => ({ instances: [] as Array<{ start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }> }));
+
+vi.mock('./remote-advertisement', () => ({
+    RemoteAdvertisement: class {
+        start = vi.fn();
+        stop = vi.fn();
+
+        constructor() {
+            advertisementState.instances.push(this);
+        }
+    },
+}));
+
 vi.mock('ws', async () => {
     const { EventEmitter } = await import('events');
     const wss = new EventEmitter() as any;
@@ -109,6 +123,13 @@ describe('RemoteControlService', () => {
     let savedPairings: any[];
 
     beforeEach(() => {
+        advertisementState.instances.length = 0;
+        vi.mocked(dgram.createSocket).mockImplementation(() => ({
+            once: vi.fn(),
+            connect: vi.fn((_port: number, _address: string, callback?: () => void) => callback?.()),
+            address: vi.fn(() => ({ address: '192.168.1.10', family: 'IPv4', port: 49152 })),
+            close: vi.fn(),
+        }) as any);
         // Setup service mocks
         mockPlayerService = new EventEmitter() as any;
         Object.assign(mockPlayerService, {
@@ -220,6 +241,7 @@ describe('RemoteControlService', () => {
             const server = (http.createServer as any).mock.results.at(-1).value;
             expect(server.listen).toHaveBeenCalledWith(9999, '192.168.1.10', expect.any(Function));
             expect(remoteService.getStatus().recommendedAddress).toBe('192.168.1.10');
+            expect(advertisementState.instances[0].start).not.toHaveBeenCalled();
         });
 
         it('binds to the selected network interface and advertises its address', async () => {
@@ -233,6 +255,8 @@ describe('RemoteControlService', () => {
             });
 
             await remoteService.start();
+
+            expect(advertisementState.instances[0].start).toHaveBeenCalledWith('192.168.1.20', 9999);
 
             const server = (https.createServer as any).mock.results.at(-1).value;
             expect(server.listen).toHaveBeenCalledWith(9999, '192.168.1.20', expect.any(Function));
@@ -266,6 +290,130 @@ describe('RemoteControlService', () => {
             await remoteService.start();
             await remoteService.stop();
             expect(remoteService.getStatus().isRunning).toBe(false);
+            expect(advertisementState.instances[0].stop).toHaveBeenCalled();
+        });
+
+        it('refreshes TLS coverage and the advertisement after interface addresses change', async () => {
+            mockDatabase.getSettings.mockReturnValue({ remoteSecurityMode: 'safe', remoteInterfaceName: 'eth0' });
+            vi.mocked(os.networkInterfaces).mockReturnValue({
+                eth0: [{ family: 'IPv4', internal: false, address: '192.168.1.10' } as any],
+                wlan0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' } as any],
+            });
+            await remoteService.start();
+            const server = (https.createServer as any).mock.results.at(-1).value;
+            server.setSecureContext = vi.fn();
+            vi.mocked(os.networkInterfaces).mockReturnValue({
+                eth0: [{ family: 'IPv4', internal: false, address: '192.168.1.10' } as any],
+                wlan0: [{ family: 'IPv4', internal: false, address: '192.168.1.21' } as any],
+            });
+
+            await (remoteService as any).refreshNetworkState();
+
+            expect(server.setSecureContext).toHaveBeenCalledWith({
+                key: 'private-key',
+                cert: 'server-certificate',
+                minVersion: 'TLSv1.2',
+            });
+            expect(advertisementState.instances[0].start).toHaveBeenCalledTimes(2);
+            expect(advertisementState.instances[0].start).toHaveBeenLastCalledWith('192.168.1.10', 9999);
+        });
+
+        it('withdraws discovery while the selected interface is absent and restores it when available', async () => {
+            mockDatabase.getSettings.mockReturnValue({ remoteSecurityMode: 'safe', remoteInterfaceName: 'eth0' });
+            vi.mocked(os.networkInterfaces).mockReturnValue({
+                eth0: [{ family: 'IPv4', internal: false, address: '192.168.1.10' } as any],
+            });
+            await remoteService.start();
+            const advertisement = advertisementState.instances[0];
+
+            vi.mocked(os.networkInterfaces).mockReturnValue({});
+            await (remoteService as any).refreshNetworkState();
+
+            expect(advertisement.stop).toHaveBeenCalledOnce();
+            expect(remoteService.getStatus()).toMatchObject({
+                ip: '',
+                availableInterfaces: [],
+                error: 'Remote network interface is temporarily unavailable.',
+            });
+
+            vi.mocked(os.networkInterfaces).mockReturnValue({
+                eth0: [{ family: 'IPv4', internal: false, address: '192.168.1.10' } as any],
+            });
+            await (remoteService as any).refreshNetworkState();
+
+            expect(advertisement.start).toHaveBeenCalledTimes(2);
+            expect(advertisement.start).toHaveBeenLastCalledWith('192.168.1.10', 9999);
+            expect(remoteService.getStatus()).toMatchObject({ ip: '192.168.1.10', error: null });
+        });
+
+        it('ignores a delayed interface sample after stop has begun', async () => {
+            mockDatabase.getSettings.mockReturnValue({ remoteSecurityMode: 'safe', remoteInterfaceName: 'eth0' });
+            await remoteService.start();
+            const advertisement = advertisementState.instances[0];
+            const pendingRoute: { finish: (() => void) | null } = { finish: null };
+            const routeSocket = {
+                once: vi.fn(),
+                connect: vi.fn((_port: number, _address: string, callback?: () => void) => {
+                    pendingRoute.finish = () => callback?.();
+                }),
+                address: vi.fn(() => ({ address: '192.168.1.10', family: 'IPv4', port: 49152 })),
+                close: vi.fn(),
+            };
+            vi.mocked(dgram.createSocket).mockReturnValue(routeSocket as any);
+
+            const refresh = (remoteService as any).refreshNetworkState();
+            await remoteService.stop();
+            pendingRoute.finish?.();
+            await refresh;
+
+            expect(remoteService.getStatus().isRunning).toBe(false);
+            expect(advertisement.start).toHaveBeenCalledOnce();
+            expect(advertisement.stop).toHaveBeenCalledOnce();
+        });
+
+        it('serializes overlapping network refreshes and applies the newest interface sample', async () => {
+            mockDatabase.getSettings.mockReturnValue({ remoteSecurityMode: 'safe', remoteInterfaceName: 'eth0' });
+            vi.mocked(os.networkInterfaces).mockReturnValue({
+                eth0: [{ family: 'IPv4', internal: false, address: '192.168.1.10' } as any],
+                wlan0: [{ family: 'IPv4', internal: false, address: '192.168.1.20' } as any],
+            });
+            await remoteService.start();
+            const server = (https.createServer as any).mock.results.at(-1).value;
+            server.setSecureContext = vi.fn();
+
+            const makeConfig = (wirelessAddress: string) => ({
+                listenAddress: '192.168.1.10',
+                listenInterfaceName: 'eth0',
+                advertisedAddress: '192.168.1.10',
+                interfaces: [
+                    { name: 'eth0', address: '192.168.1.10', isInternal: false },
+                    { name: 'wlan0', address: wirelessAddress, isInternal: false },
+                ],
+                allowedHostAddresses: ['192.168.1.10'],
+                recommendedInterface: { name: 'eth0', address: '192.168.1.10', isInternal: false },
+            });
+            const deferredFirst: { finish: ((config: ReturnType<typeof makeConfig>) => void) | null } = { finish: null };
+            let markFirstEntered: (() => void) | null = null;
+            const firstEntered = new Promise<void>(resolve => { markFirstEntered = resolve; });
+            const resolveSpy = vi.spyOn(remoteService as any, 'resolveListenConfiguration');
+            resolveSpy
+                .mockImplementationOnce(() => {
+                    markFirstEntered?.();
+                    return new Promise(resolve => { deferredFirst.finish = resolve; });
+                })
+                .mockImplementationOnce(async () => makeConfig('192.168.1.22'));
+
+            const firstRefresh = (remoteService as any).refreshNetworkState() as Promise<void>;
+            await firstEntered;
+            const overlappingRefresh = (remoteService as any).refreshNetworkState() as Promise<void>;
+            expect(overlappingRefresh).toBe(firstRefresh);
+            deferredFirst.finish?.(makeConfig('192.168.1.21'));
+            await firstRefresh;
+
+            expect(resolveSpy).toHaveBeenCalledTimes(2);
+            expect((remoteService as any).tlsService.getMaterial).toHaveBeenLastCalledWith(['192.168.1.10', '192.168.1.22']);
+            expect(advertisementState.instances[0].start).toHaveBeenLastCalledWith('192.168.1.10', 9999);
+            expect(remoteService.getStatus().error).toBeNull();
         });
 
         it('should handle icon conversion to SVG', () => {
@@ -997,7 +1145,7 @@ describe('RemoteControlService', () => {
         it('should log warning for unknown message type', async () => {
             const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => { });
             await sendMessage('unknown-type' as any);
-            expect(consoleSpy).toHaveBeenCalledWith('[RemoteService] Unknown message type:', 'unknown-type');
+            expect(consoleSpy).toHaveBeenCalledWith('[RemoteService] Ignored an unknown message type.');
             consoleSpy.mockRestore();
         });
 
@@ -1006,14 +1154,9 @@ describe('RemoteControlService', () => {
             const circularObj: any = {};
             circularObj.self = circularObj;
 
-            // Trigger state-changed which calls broadcast
-            (mockPlayerService.getState as any).mockReturnValueOnce(circularObj);
-            await sendMessage('get-state'); // This triggers this.sendToClient which uses JSON.stringify
-            // Wait, sendToClient is not broadcast.
-            // Let's trigger a broadcast event directly
             remoteService['handleStateChanged'](circularObj);
 
-            expect(consoleSpy).toHaveBeenCalledWith('[RemoteService] Error stringifying broadcast payload:', expect.any(Error));
+            expect(consoleSpy).toHaveBeenCalledWith('[RemoteService] Error preparing remote update.');
             consoleSpy.mockRestore();
             (mockPlayerService.getState as any).mockReturnValue({ isPlaying: false, currentTrack: null });
         });
@@ -1027,7 +1170,7 @@ describe('RemoteControlService', () => {
             // Trigger broadcast
             remoteService['handleStateChanged']({});
 
-            expect(consoleSpy).toHaveBeenCalledWith('[RemoteService] Error sending to client:', expect.any(Error));
+            expect(consoleSpy).toHaveBeenCalledWith('[RemoteService] Error sending remote update.');
             consoleSpy.mockRestore();
         });
     });

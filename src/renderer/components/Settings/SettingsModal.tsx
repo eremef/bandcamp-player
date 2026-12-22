@@ -633,7 +633,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                 <div className={styles.setting}>
                                     <div className={styles.settingInfo}>
                                         <span className={styles.settingLabel}>Secure Mode</span>
-                                        <span className={styles.settingHint}>Secure mode encrypts traffic and requires device approval.</span>
+                                        <span className={styles.settingHint}>Secure mode encrypts traffic and requires device approval. Its local LAN advertisement uses the selected interface so paired apps can find this desktop after an address change. Older desktop versions do not advertise and can only be reached through the saved address.</span>
                                     </div>
                                     <label className={styles.switch}>
                                         <input
@@ -656,7 +656,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                 <div className={`${styles.setting} ${styles.networkInterfaceSetting}`}>
                                     <div className={styles.settingInfo}>
                                         <span className={styles.settingLabel}>Network interface</span>
-                                        <span className={styles.settingHint}>Remote Control listens on this interface.</span>
+                                        <span className={styles.settingHint}>Remote Control listens and advertises on this interface.</span>
                                     </div>
                                     <select
                                         className={styles.selectInput}

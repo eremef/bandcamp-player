@@ -24,8 +24,15 @@ const PRIVATE_FILE_PERMISSION_ERROR = 'The Linux remote identity file must be ow
 
 export class RemoteTlsService {
   private authority: StoredAuthority | null = null;
+  private material: RemoteTlsMaterial | null = null;
+  private materialAddresses: string[] | null = null;
 
-  async getMaterial(): Promise<RemoteTlsMaterial> {
+  async getMaterial(addresses?: readonly string[]): Promise<RemoteTlsMaterial> {
+    const currentAddresses = this.getCertificateAddresses(addresses);
+    if (this.material && this.materialAddresses?.join(',') === currentAddresses.join(',')) {
+      return this.material;
+    }
+
     const privateAuthorityPath = path.join(app.getPath("userData"), PRIVATE_AUTHORITY_FILE);
     const hasPrivateAuthority = process.platform === 'linux' && await this.fileExists(privateAuthorityPath);
     const usePrivateFile = process.platform === 'linux' &&
@@ -37,7 +44,7 @@ export class RemoteTlsService {
     }
 
     const authority = await this.loadAuthority(usePrivateFile, privateAuthorityPath);
-    const names = this.getCertificateNames();
+    const names = this.getCertificateNames(currentAddresses);
     const now = new Date();
     const expiresAt = new Date(now);
     expiresAt.setFullYear(expiresAt.getFullYear() + 2);
@@ -70,12 +77,14 @@ export class RemoteTlsService {
       .update(authorityCert.raw)
       .digest("hex");
 
-    return {
+    this.material = {
       key: leaf.private,
       cert: `${leaf.cert.trim()}\n${authority.certificate.trim()}\n`,
       caCertificate: authority.certificate,
       caFingerprint,
     };
+    this.materialAddresses = currentAddresses;
+    return this.material;
   }
 
   getCaCertificate(): string | null {
@@ -193,24 +202,22 @@ export class RemoteTlsService {
     return authority;
   }
 
-  private getCertificateNames(): Array<{ type: 2 | 7; value?: string; ip?: string }> {
+  private getCertificateNames(addresses: readonly string[]): Array<{ type: 2 | 7; value?: string; ip?: string }> {
     const names: Array<{ type: 2 | 7; value?: string; ip?: string }> = [
       { type: 2, value: "localhost" },
       { type: 7, ip: "127.0.0.1" },
       { type: 7, ip: "::1" },
     ];
-    const addresses = new Set<string>();
-
-    for (const entries of Object.values(os.networkInterfaces())) {
-        for (const entry of entries ?? []) {
-            if (entry.family === "IPv4" && !entry.internal && this.isPrivateIpv4(entry.address)) {
-                addresses.add(entry.address);
-            }
-        }
-    }
-
     for (const address of addresses) names.push({ type: 7, ip: address });
     return names;
+  }
+
+  private getCertificateAddresses(addresses?: readonly string[]): string[] {
+    const candidates = addresses ?? Object.values(os.networkInterfaces())
+      .flatMap((entries) => entries ?? [])
+      .filter((entry) => entry.family === "IPv4" && !entry.internal)
+      .map((entry) => entry.address);
+    return [...new Set(candidates.filter((address) => this.isPrivateIpv4(address)))].sort();
   }
 
   private isPrivateIpv4(address: string): boolean {

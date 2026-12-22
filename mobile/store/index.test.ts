@@ -1,7 +1,10 @@
 import { useStore } from './index';
 import { webSocketService } from '../services/WebSocketService';
+import { remoteRecoveryService } from '../services/remote-recovery';
 import { DiscoveryService } from '../services/discovery.service';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import * as remoteEnvironment from '../services/remote-environment';
 import { act, waitFor } from '@testing-library/react-native';
 import { nativePlayerAdapter as TrackPlayer, PlaybackState } from '../services/NitroPlayerAdapter';
 import { addTrack } from '../services/player';
@@ -45,9 +48,18 @@ jest.mock('../services/WebSocketService', () => ({
     webSocketService: {
         connect: jest.fn(),
         disconnect: jest.fn(),
+        interrupt: jest.fn(),
         send: jest.fn(),
         on: jest.fn((event, callback) => {
-            socketListeners[event] = callback;
+            let dispatcher = socketListeners[event] as ((...args: any[]) => void) & { handlers?: Set<(...args: any[]) => void> };
+            if (!dispatcher?.handlers) {
+                const handlers = new Set<(...args: any[]) => void>();
+                dispatcher = (...args: any[]) => handlers.forEach(listener => listener(...args));
+                dispatcher.handlers = handlers;
+                socketListeners[event] = dispatcher;
+            }
+            dispatcher.handlers.add(callback);
+            return () => dispatcher.handlers?.delete(callback);
         }),
         off: jest.fn(),
         isConnected: jest.fn().mockReturnValue(false),
@@ -193,6 +205,24 @@ describe('Mobile useStore', () => {
         isCasting: false,
     });
 
+    const makeUsableRemoteState = (currentTime = 0, isPlaying = false) => {
+        const track = { id: 'remote-track', title: 'Remote track', artist: 'Remote artist', album: 'Remote album', duration: 100 };
+        return {
+            isPlaying,
+            currentTrack: isPlaying ? track : null,
+            currentTime,
+            duration: isPlaying ? 100 : 0,
+            volume: 1,
+            isMuted: false,
+            repeatMode: 'off' as const,
+            isShuffled: false,
+            queue: isPlaying
+                ? { items: [{ id: 'remote-q', source: 'collection', track }], currentIndex: 0 }
+                : { items: [], currentIndex: -1 },
+            isCasting: false,
+        };
+    };
+
     const activateQueueHandoff = (send: (type: string, payload: any) => void) => {
         (webSocketService.isConnected as jest.Mock).mockReturnValue(true);
         (webSocketService.send as jest.Mock).mockReset().mockImplementation(send);
@@ -210,7 +240,10 @@ describe('Mobile useStore', () => {
         socketListeners['desktop-queue-snapshot']({ requestId, snapshot });
     };
 
-    beforeEach(() => {
+    beforeEach(async () => {
+        await remoteRecoveryService.stop();
+        await AsyncStorage.clear();
+        jest.mocked(SecureStore.getItemAsync).mockResolvedValue(null);
         jest.useFakeTimers();
         (webSocketService.isConnected as jest.Mock).mockReturnValue(false);
         socketListeners['connection-status']('disconnected', false);
@@ -255,10 +288,11 @@ describe('Mobile useStore', () => {
         mobilePlayerService.isNativeQueueItemActive.mockReset().mockReturnValue(true);
         mobilePlayerService.pauseForQueueHandoff.mockReset().mockResolvedValue(null);
         mobilePlayerService.restoreQueueHandoffPlayback.mockReset().mockResolvedValue(true);
-        AsyncStorage.clear();
     });
 
     afterEach(() => {
+        remoteRecoveryService.stop();
+        jest.restoreAllMocks();
         jest.runOnlyPendingTimers();
         jest.useRealTimers();
     });
@@ -269,8 +303,7 @@ describe('Mobile useStore', () => {
         useStore.setState({ mode: 'standalone', queue: phoneQueue, currentTrack: phoneTrack });
 
         socketListeners['state-changed']({
-            queue: { items: [{ id: 'desktop-q', track: { id: 'desktop-track' } }], currentIndex: 0 },
-            currentTrack: { id: 'desktop-track' },
+            ...makeDesktopQueueSnapshot(50),
             currentTime: 50,
         });
 
@@ -805,7 +838,7 @@ describe('Mobile useStore', () => {
         expect(useStore.getState().connectionStatus).toBe('connecting');
         expect(webSocketService.connect).toHaveBeenCalledWith(ip, options);
         expect(AsyncStorage.setItem).toHaveBeenCalledWith('recent_ips', expect.any(String));
-        expect(AsyncStorage.setItem).toHaveBeenCalledWith('last_ip', ip);
+        expect(AsyncStorage.setItem).not.toHaveBeenCalledWith('last_ip', ip);
     });
 
     it('should disconnect', async () => {
@@ -819,13 +852,53 @@ describe('Mobile useStore', () => {
         expect(webSocketService.disconnect).toHaveBeenCalled();
     });
 
+    it('does not send stale Remote controls to local playback while disconnected', async () => {
+        useStore.setState({ mode: 'remote', connectionStatus: 'disconnected', isPlaying: false });
+        const { mobilePlayerService } = require('../services/MobilePlayerService');
+
+        useStore.getState().play();
+        useStore.getState().pause();
+        useStore.getState().next();
+        useStore.getState().previous();
+        useStore.getState().seek(10);
+        await useStore.getState().playTrack({ id: 'offline-remote', title: 'Track', artist: 'Artist' } as any);
+
+        expect(webSocketService.send).not.toHaveBeenCalled();
+        expect(mobilePlayerService.play).not.toHaveBeenCalled();
+        expect(mobilePlayerService.pause).not.toHaveBeenCalled();
+        expect(mobilePlayerService.next).not.toHaveBeenCalled();
+        expect(mobilePlayerService.previous).not.toHaveBeenCalled();
+        expect(mobilePlayerService.seek).not.toHaveBeenCalled();
+    });
+
     it('should autoConnect with saved IP', async () => {
+        const target = {
+            host: '192.168.1.20',
+            port: 9999,
+            mode: 'safe' as const,
+            credentialHost: '192.168.1.20',
+            expectedDeviceId: 'device-a',
+            ssid: null,
+            network: null,
+            prefixLength: null,
+        };
+        await AsyncStorage.setItem('remote_recovery_v1', JSON.stringify({ version: 1, intent: 'enabled', target, reason: null }));
+        jest.spyOn(remoteEnvironment, 'sampleRemoteNetwork').mockResolvedValue({
+            connected: true,
+            transport: 'wifi',
+            ssid: null,
+            ipv4: '192.168.1.20',
+            prefixLength: 24,
+            networkId: 'wifi-1',
+        });
+        remoteRecoveryService.start((host, options) => useStore.getState().connect(host, options));
         useStore.setState({ connectionStatus: 'disconnected', hostIp: '', skipAutoLogin: false });
 
         (AsyncStorage.getItem as jest.Mock).mockImplementation((key) => {
             if (key === 'last_ip') return Promise.resolve('192.168.1.20');
             if (key === 'recent_ips') return Promise.resolve('["192.168.1.20"]');
             if (key === 'app_mode') return Promise.resolve('remote');
+            if (key === 'remote_recovery_v1') return Promise.resolve(JSON.stringify({ version: 1, intent: 'enabled', target, reason: null }));
             return Promise.resolve(null);
         });
 
@@ -834,14 +907,30 @@ describe('Mobile useStore', () => {
             await useStore.getState().autoConnect();
         });
 
-        // hostIp should be set by connect()
-        await waitFor(() => {
-            expect(useStore.getState().hostIp).toBe('192.168.1.20');
-        }, { timeout: 2000 });
-
-        expect(webSocketService.connect).toHaveBeenCalledWith('192.168.1.20', undefined);
+        expect(webSocketService.connect).toHaveBeenCalledWith('192.168.1.20', expect.objectContaining({ recovery: true, mode: 'safe' }));
+        expect(useStore.getState().hostIp).toBe('');
         expect(useStore.getState().recentIps).toEqual(['192.168.1.20']);
+        await act(async () => {
+            socketListeners['connection-ready']({ host: '192.168.1.20', mode: 'safe', deviceId: 'device-a' });
+            await waitFor(() => expect(useStore.getState().hostIp).toBe('192.168.1.20'));
+        });
 
+    });
+
+    it('does not publish a discovered recovery address until its session is verified', async () => {
+        useStore.setState({ hostIp: '192.168.1.10', recentIps: ['192.168.1.10', '192.168.1.4'] });
+        const options = { mode: 'safe' as const, recovery: true, credentialHost: '192.168.1.10', expectedDeviceId: 'device-a' };
+
+        await useStore.getState().connect('192.168.1.20', options);
+
+        expect(useStore.getState().hostIp).toBe('192.168.1.10');
+        expect(useStore.getState().recentIps).toEqual(['192.168.1.10', '192.168.1.4']);
+        expect(AsyncStorage.setItem).not.toHaveBeenCalledWith('recent_ips', expect.any(String));
+
+        await act(() => socketListeners['connection-ready']({ host: '192.168.1.20' }));
+        expect(useStore.getState().hostIp).toBe('192.168.1.20');
+        expect(useStore.getState().recentIps).toEqual(['192.168.1.20', '192.168.1.10', '192.168.1.4']);
+        expect(AsyncStorage.setItem).toHaveBeenCalledWith('recent_ips', JSON.stringify(['192.168.1.20', '192.168.1.10', '192.168.1.4']));
     });
 
     it('should remove recent IP', async () => {
@@ -1005,7 +1094,14 @@ describe('Mobile useStore', () => {
             const stateChangedCallback = socketListeners['state-changed'];
             expect(stateChangedCallback).toBeDefined();
 
-            const newState = { isPlaying: true, currentTrack: { id: 't1', title: 'Test' } as any };
+            const track = { id: 't1', title: 'Test', artist: 'Artist', album: 'Album', duration: 100 };
+            const newState = {
+                isPlaying: true,
+                currentTrack: track,
+                currentTime: 0,
+                duration: 100,
+                queue: { items: [{ id: 'q1', track }], currentIndex: 0 },
+            } as any;
 
             await act(async () => {
                 await stateChangedCallback(newState);
@@ -1167,6 +1263,34 @@ describe('Mobile useStore', () => {
             expect(AsyncStorage.removeItem).toHaveBeenCalledWith('last_ip');
         });
 
+        it('keeps standalone playback and routing state when the desktop disconnects explicitly', async () => {
+            const callback = socketListeners['connection-status'];
+            const queue = { items: [{ id: 'local-q1', track: { id: 'local-track' } as any, source: 'collection' as const }], currentIndex: 0 };
+            const currentTrack = { id: 'local-track', title: 'Local track' } as any;
+            useStore.setState({
+                mode: 'standalone',
+                connectionStatus: 'connected',
+                desktopSocketConnected: true,
+                queue,
+                currentTrack,
+                currentTime: 42,
+                isPlaying: true,
+            });
+            await AsyncStorage.setItem('last_ip', '192.168.1.10');
+            jest.mocked(AsyncStorage.removeItem).mockClear();
+
+            await act(() => callback('disconnected', true));
+
+            const state = useStore.getState();
+            expect(state.connectionStatus).toBe('connected');
+            expect(state.desktopSocketConnected).toBe(false);
+            expect(state.queue).toEqual(queue);
+            expect(state.currentTrack).toEqual(currentTrack);
+            expect(state.currentTime).toBe(42);
+            expect(state.isPlaying).toBe(true);
+            expect(AsyncStorage.removeItem).not.toHaveBeenCalledWith('last_ip');
+        });
+
         it('should handle errors in state-changed sync', async () => {
             const callback = socketListeners['state-changed'];
             expect(callback).toBeDefined();
@@ -1176,10 +1300,10 @@ describe('Mobile useStore', () => {
             const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => { });
 
             await act(async () => {
-                await callback({ isPlaying: true });
+                await callback(makeUsableRemoteState(0, true));
             });
 
-            expect(consoleSpy).toHaveBeenCalledWith('Failed to sync TrackPlayer state', expect.any(Error));
+            expect(consoleSpy).toHaveBeenCalledWith('Failed to sync TrackPlayer state.');
             consoleSpy.mockRestore();
         });
 

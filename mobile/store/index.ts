@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { fromUint8Array } from 'js-base64';
 import { webSocketService } from '../services/WebSocketService';
 import type { RemoteConnectionOptions } from '../services/WebSocketService';
+import { remoteRecoveryService } from '../services/remote-recovery';
 
 const runAfterInteractions = (callback: () => void) => {
     if (typeof requestIdleCallback !== 'undefined') {
@@ -39,6 +40,7 @@ let queueHandoffGeneration = 0;
 let queueHandoffRequestId = 0;
 let queueHandoffCapabilityTimeout: ReturnType<typeof setTimeout> | null = null;
 let desktopQueueHandoffStatusSupported = false;
+let pendingVerifiedRecoveryHost: string | null = null;
 let pendingQueueHandoffConfirmation: {
     direction: QueueHandoffDirection;
     phoneQueueSignature: string;
@@ -325,6 +327,18 @@ function normalizeQueueHandoffSnapshot(value: unknown): QueueHandoffSnapshot | n
     };
 }
 
+function normalizeUsableRemoteSnapshot(value: unknown): DesktopQueueSnapshot | null {
+    if (!value || typeof value !== 'object') return null;
+    const raw = value as Record<string, unknown>;
+    const snapshot = normalizeDesktopQueueSnapshot(raw);
+    if (!snapshot || typeof raw.isPlaying !== 'boolean' ||
+        typeof raw.currentTime !== 'number' || !Number.isFinite(raw.currentTime) ||
+        typeof raw.duration !== 'number' || !Number.isFinite(raw.duration)) return null;
+    if (snapshot.queue.items.length === 0 && (raw.currentTrack != null || raw.isPlaying)) return null;
+    if (raw.currentTrack == null && raw.isPlaying) return null;
+    return snapshot;
+}
+
 function hasRawActiveDesktopTrack(snapshot: any): boolean {
     if (!snapshot?.queue || !Array.isArray(snapshot.queue.items)) return false;
     const index = Number.isInteger(snapshot.currentIndex) ? snapshot.currentIndex : snapshot.queue.currentIndex;
@@ -448,6 +462,7 @@ interface AppState extends PlayerState {
     logoutBandcamp: () => Promise<void>;
     connect: (ip?: string, options?: RemoteConnectionOptions) => Promise<void>;
     disconnect: () => Promise<void>;
+    disconnectRemote: () => Promise<void>;
     autoConnect: () => Promise<void>;
     startScan: (options?: RemoteConnectionOptions) => Promise<void>;
     removeRecentIp: (ip: string) => Promise<void>;
@@ -1133,6 +1148,10 @@ export const useStore = create<AppState>((set, get) => ({
     connect: async (manualIp?: string, options?: RemoteConnectionOptions) => {
         const ip = manualIp || get().hostIp;
         if (!ip) return;
+        resetRemotePlaybackGuards();
+        const isRecoveryAttempt = options?.recovery === true;
+        pendingVerifiedRecoveryHost = isRecoveryAttempt ? ip : null;
+        if (!options?.recovery) void remoteRecoveryService.manualStarted(ip, options);
         desktopQueueHandoffStatusSupported = false;
         queueHandoffGeneration++;
         pendingQueueHandoffConfirmation = null;
@@ -1142,16 +1161,14 @@ export const useStore = create<AppState>((set, get) => ({
 
 
         // Add to recent IPs if not exists or move to top
-        const currentRecents = get().recentIps;
-        const newRecents = [ip, ...currentRecents.filter(i => i !== ip)].slice(0, 3);
-
-        await AsyncStorage.setItem('recent_ips', JSON.stringify(newRecents));
-        await AsyncStorage.setItem('last_ip', ip);
+        const currentState = get();
+        const newRecents = isRecoveryAttempt
+            ? currentState.recentIps
+            : [ip, ...currentState.recentIps.filter(i => i !== ip)].slice(0, 3);
 
         set({
-            hostIp: ip,
-            recentIps: newRecents,
-            connectionStatus: 'connecting',
+            ...(isRecoveryAttempt ? {} : { hostIp: ip, recentIps: newRecents }),
+            ...(currentState.mode === 'remote' ? { connectionStatus: 'connecting' as const } : {}),
             desktopSocketConnected: false,
             desktopQueueAvailability: 'unknown',
             desktopQueueAvailabilityRevision: get().desktopQueueAvailabilityRevision +
@@ -1162,10 +1179,20 @@ export const useStore = create<AppState>((set, get) => ({
             queueHandoff: { status: 'idle', direction: null, message: null },
             skipAutoLogin: false,
         });
-        await webSocketService.connect(ip, options);
+        const recentWrite = isRecoveryAttempt
+            ? Promise.resolve()
+            : AsyncStorage.setItem('recent_ips', JSON.stringify(newRecents)).catch(() => {
+                console.warn('Could not save recent desktop addresses.');
+            });
+        await Promise.all([webSocketService.connect(ip, options), recentWrite]);
     },
 
     disconnect: async () => {
+        if (get().mode === 'remote') {
+            await get().disconnectRemote();
+            return;
+        }
+        resetRemotePlaybackGuards();
         desktopQueueHandoffStatusSupported = false;
         const { mode } = get();
         queueHandoffGeneration++;
@@ -1201,12 +1228,34 @@ export const useStore = create<AppState>((set, get) => ({
         });
     },
 
+    disconnectRemote: async () => {
+        resetRemotePlaybackGuards();
+        await remoteRecoveryService.disconnectRemote().catch(() => {
+            console.warn('Could not confirm saved remote disconnect.');
+        });
+        desktopQueueHandoffStatusSupported = false;
+        queueHandoffGeneration++;
+        pendingQueueHandoffConfirmation = null;
+        cancelQueueHandoffRequests('Remote control was disconnected.');
+        if (queueHandoffCapabilityTimeout) clearTimeout(queueHandoffCapabilityTimeout);
+        queueHandoffCapabilityTimeout = null;
+        const mode = get().mode;
+        set({
+            desktopSocketConnected: false,
+            desktopQueueAvailability: 'unknown',
+            desktopQueueHandoffAvailable: false,
+            desktopQueueHandoffCapabilityChecked: false,
+            desktopQueueCurrentTrackAvailable: false,
+            queueHandoff: { status: 'idle', direction: null, message: null },
+            ...(mode === 'remote' ? { connectionStatus: 'disconnected' as const, skipAutoLogin: true } : {}),
+        });
+    },
+
     autoConnect: async () => {
         if (get().connectionStatus === 'connected' || get().connectionStatus === 'connecting') {
             return;
         }
 
-        const lastIp = await AsyncStorage.getItem('last_ip');
         const recentsJson = await AsyncStorage.getItem('recent_ips');
         const recentIps = recentsJson ? JSON.parse(recentsJson) : [];
         const savedTheme = await AsyncStorage.getItem('app_theme') as Theme || 'system';
@@ -1250,8 +1299,8 @@ export const useStore = create<AppState>((set, get) => ({
 
         // Always attempt connection to last known IP if available,
         // so remote state is tracked even in standalone mode.
-        if (lastIp && !get().skipAutoLogin) {
-            await get().connect(lastIp);
+        if (!get().skipAutoLogin) {
+            await remoteRecoveryService.initialize();
         }
 
         if (savedMode === 'standalone' && !get().skipAutoLogin) {
@@ -1279,6 +1328,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     startScan: async (options) => {
         if (get().isScanning) return;
+        remoteRecoveryService.beginManualSelection();
         set({ isScanning: true });
 
         try {
@@ -1288,22 +1338,29 @@ export const useStore = create<AppState>((set, get) => ({
             });
 
             if (ip) {
-                console.log('Discovery found IP:', ip);
-                get().connect(ip, options);
+                console.log('Discovery found a desktop.');
+                await get().connect(ip, options);
             }
         } finally {
             set({ isScanning: false });
+            remoteRecoveryService.cancelManualSelection();
         }
     },
 
     removeRecentIp: async (ip: string) => {
         const currentRecents = get().recentIps;
         const newRecents = currentRecents.filter(i => i !== ip);
+        await remoteRecoveryService.forgetTarget(ip);
         await AsyncStorage.setItem('recent_ips', JSON.stringify(newRecents));
-        set({ recentIps: newRecents });
+        if (get().hostIp === ip) {
+            set({ recentIps: newRecents, hostIp: '', ...(get().mode === 'remote' ? { connectionStatus: 'disconnected' as const, desktopSocketConnected: false } : {}) });
+        } else {
+            set({ recentIps: newRecents });
+        }
     },
 
     play: () => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         set({ userIntendedPause: false });
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('play');
@@ -1313,6 +1370,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     pause: () => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('pause');
         } else {
@@ -1321,6 +1379,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     next: () => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('next');
         } else {
@@ -1329,6 +1388,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     previous: () => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('previous');
         } else {
@@ -1337,6 +1397,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     seek: (time) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             const { currentTrack, queue, duration, hostIp } = get();
             if (!Number.isFinite(time)) return;
@@ -1350,6 +1411,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     setVolume: (vol) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('set-volume', vol);
         } else {
@@ -1358,6 +1420,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     toggleShuffle: async () => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('toggle-shuffle');
         } else {
@@ -1366,6 +1429,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     setRepeat: async (mode) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('set-repeat', mode);
         } else {
@@ -1375,6 +1439,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     playTrack: async (track) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().offlineMode && !get().cachedTrackIds.has(track.id)) {
             const { Alert } = require('react-native');
             Alert.alert('Offline Mode', 'Cannot play non-downloaded tracks in offline mode.');
@@ -1438,6 +1503,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     playAlbum: async (url, album) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('play-album', url);
         } else {
@@ -1508,6 +1574,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     playPlaylist: async (id) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             const bcPlaylist = get().bandcampPlaylists.find(p => p.id === id);
             if (bcPlaylist && bcPlaylist.bandcampUrl) {
@@ -1577,6 +1644,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     playStation: (station) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().offlineMode) {
             const { Alert } = require('react-native');
             Alert.alert('Offline Mode', 'Cannot play radio stations in offline mode.');
@@ -1631,6 +1699,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     extractRadioTracksToQueue: (station, append = false) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().offlineMode) {
             const { Alert } = require('react-native');
             Alert.alert('Offline Mode', 'Cannot extract radio tracks in offline mode.');
@@ -1688,6 +1757,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     addStationToQueue: (station, playNext) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().offlineMode) {
             const { Alert } = require('react-native');
             Alert.alert('Offline Mode', 'Cannot add radio stations to queue in offline mode.');
@@ -1795,6 +1865,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     addTrackToQueue: async (track, playNext) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().offlineMode && !get().cachedTrackIds.has(track.id)) {
             const { Alert } = require('react-native');
             Alert.alert('Offline Mode', 'Cannot add non-downloaded tracks to queue in offline mode.');
@@ -1857,6 +1928,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     addAlbumToQueue: (albumUrl, playNext, tracks, knownArtist) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         console.log(`[MobileStore] addAlbumToQueue called. URL: ${albumUrl}, PlayNext: ${playNext}, Tracks: ${tracks?.length}`);
 
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
@@ -2132,6 +2204,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     playQueueIndex: (index) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('play-queue-index', index);
         } else {
@@ -2155,6 +2228,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     reorderQueue: (fromIndex, toIndex, newItemsData) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         const { queue } = get();
         if (fromIndex < 0 || fromIndex >= queue.items.length) return;
         if (toIndex < 0 || toIndex >= queue.items.length) return;
@@ -2192,6 +2266,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     removeFromQueue: (id) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         const { queue } = get();
         const index = queue.items.findIndex(item => item.id === id);
         if (index === -1) return;
@@ -2234,6 +2309,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     clearQueue: (keepTrack?: boolean) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             // In remote mode, skip local state mutation — desktop echo via state-changed is authoritative
             webSocketService.send('clear-queue', { keepTrack });
@@ -2266,6 +2342,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     playPlaylistNext: (id) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('play-playlist-next', id);
         } else {
@@ -2289,6 +2366,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
     addPlaylistToQueue: (id) => {
+        if (get().mode === 'remote' && get().connectionStatus !== 'connected') return;
         if (get().mode === 'remote' && get().connectionStatus === 'connected') {
             webSocketService.send('add-playlist-to-queue', id);
         } else {
@@ -3386,9 +3464,21 @@ let pendingRemoteSeek: (RemoteSeekTarget & { expiresAt: number }) | undefined;
 let isRemoteMirrorSeeking = false;
 let queuedRemoteMirrorSeek: RemoteSeekTarget | undefined;
 let lastRemoteMirrorSeek: (RemoteSeekTarget & { startedAt: number }) | undefined;
+let remoteMirrorGeneration = 0;
+let lastReorderTime = 0;
 const REMOTE_MIRROR_SEEK_INTERVAL_MS = 2000;
 
+function resetRemotePlaybackGuards(): void {
+    remoteMirrorGeneration++;
+    pendingRemoteSeek = undefined;
+    queuedRemoteMirrorSeek = undefined;
+    lastRemoteMirrorSeek = undefined;
+    isRemoteMirrorSeeking = false;
+    lastReorderTime = 0;
+}
+
 async function syncRemoteMirrorPosition(target: RemoteSeekTarget): Promise<void> {
+    const generation = remoteMirrorGeneration;
     if (isRemoteMirrorSeeking) {
         queuedRemoteMirrorSeek = target;
         return;
@@ -3398,6 +3488,7 @@ async function syncRemoteMirrorPosition(target: RemoteSeekTarget): Promise<void>
     try {
         let next: RemoteSeekTarget | undefined = target;
         while (next) {
+            if (generation !== remoteMirrorGeneration) break;
             const current = useStore.getState();
             const mediaId = current.queue.items[current.queue.currentIndex]?.id ?? current.currentTrack?.id;
             if (current.mode !== 'remote' || !current.storeInitialized || current.hostIp !== next.hostIp ||
@@ -3406,13 +3497,14 @@ async function syncRemoteMirrorPosition(target: RemoteSeekTarget): Promise<void>
             try {
                 await TrackPlayer.seekTo(next.position);
             } catch (error) {
-                console.warn('[RemoteMode] Failed to seek mirrored playback:', error);
+                console.warn('[RemoteMode] Failed to seek mirrored playback.');
             }
+            if (generation !== remoteMirrorGeneration) break;
             next = queuedRemoteMirrorSeek;
             queuedRemoteMirrorSeek = undefined;
         }
     } finally {
-        isRemoteMirrorSeeking = false;
+        if (generation === remoteMirrorGeneration) isRemoteMirrorSeeking = false;
     }
 }
 
@@ -3507,6 +3599,17 @@ function applyDesktopQueueHandoffStatus(payload: unknown): void {
 
 webSocketService.on('queue-handoff-status', applyDesktopQueueHandoffStatus);
 
+webSocketService.on('connection-ready', (payload: { host?: string }) => {
+    const host = payload?.host;
+    if (!host || pendingVerifiedRecoveryHost !== host) return;
+    pendingVerifiedRecoveryHost = null;
+    const recentIps = [host, ...useStore.getState().recentIps.filter(ip => ip !== host)].slice(0, 3);
+    useStore.setState({ hostIp: host, recentIps });
+    void AsyncStorage.setItem('recent_ips', JSON.stringify(recentIps)).catch(() => {
+        console.warn('Could not save recent desktop addresses.');
+    });
+});
+
 webSocketService.on('connection-status', (status, isExplicit) => {
     const { mode, connectionStatus: currentStatus } = useStore.getState();
     desktopQueueHandoffStatusSupported = false;
@@ -3528,6 +3631,7 @@ webSocketService.on('connection-status', (status, isExplicit) => {
         }, 3000);
         if (pendingExportOutcome) void reconcilePendingExportOutcome();
     } else {
+        pendingVerifiedRecoveryHost = null;
         if (queueHandoffCapabilityTimeout) clearTimeout(queueHandoffCapabilityTimeout);
         queueHandoffCapabilityTimeout = null;
         queueHandoffGeneration++;
@@ -3557,11 +3661,11 @@ webSocketService.on('connection-status', (status, isExplicit) => {
         return;
     }
 
-    if (currentStatus !== status) {
+    if (mode === 'remote' && currentStatus !== status) {
         useStore.setState({ connectionStatus: status });
     }
 
-    if (status === 'disconnected' && isExplicit) {
+    if (mode === 'remote' && status === 'disconnected' && isExplicit) {
         // Clear last_ip to prevent auto-reconnect loop on app focus/restart
         AsyncStorage.removeItem('last_ip');
     }
@@ -3581,9 +3685,19 @@ webSocketService.on('connection-status', (status, isExplicit) => {
     }
 });
 
-let lastReorderTime = 0;
-
 webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
+    const snapshot = normalizeUsableRemoteSnapshot(payload);
+    if (!snapshot) {
+        if (webSocketService.isConnected()) webSocketService.send('get-state');
+        return;
+    }
+    payload = {
+        ...payload,
+        queue: snapshot.queue,
+        currentTrack: snapshot.currentTrack,
+        currentTime: snapshot.position,
+        duration: snapshot.duration,
+    };
     const state = useStore.getState();
     if (state.mode === 'standalone') {
         if (payload.queue && Array.isArray(payload.queue.items)) {
@@ -3691,16 +3805,16 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
                 console.log('[RemoteMode] Ignoring play command from desktop: app is in background and foreground service is dead');
             } else {
                 void TrackPlayer.play().catch(error => {
-                    console.warn('[RemoteMode] Failed to resume mirrored playback:', error);
+                    console.warn('[RemoteMode] Failed to resume mirrored playback.');
                 });
             }
         } else {
             void TrackPlayer.pause().catch(error => {
-                console.warn('[RemoteMode] Failed to pause mirrored playback:', error);
+                console.warn('[RemoteMode] Failed to pause mirrored playback.');
             });
         }
-    } catch (e) {
-        console.error('Failed to sync TrackPlayer state', e);
+    } catch {
+        console.error('Failed to sync TrackPlayer state.');
     }
 });
 

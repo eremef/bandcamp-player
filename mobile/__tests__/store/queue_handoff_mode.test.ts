@@ -95,7 +95,15 @@ const desktopQueueState = {
         }],
         currentIndex: 0,
     },
-    currentTrack: { id: 'desktop-track' },
+    currentTrack: {
+        id: 'desktop-track',
+        title: 'Desktop track',
+        artist: 'Desktop artist',
+        album: 'Desktop album',
+        artworkUrl: '',
+        bandcampUrl: '',
+    },
+    isPlaying: true,
     currentTime: 12,
     duration: 180,
 };

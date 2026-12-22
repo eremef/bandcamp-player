@@ -38,6 +38,7 @@ import {
 } from 'lucide';
 import { sortCollectionItems } from '../../shared/utils/collection-utils';
 import { RemoteTlsMaterial, RemoteTlsService } from './remote-tls.service';
+import { RemoteAdvertisement } from './remote-advertisement';
 
 /** Message types processed strictly in send order, per connection (see ws.on('message')). */
 const SERIALIZED_MESSAGE_TYPES = new Set([
@@ -134,9 +135,11 @@ export class RemoteControlService extends EventEmitter {
     private database: Database;
     private clients: Map<string, { ws: WebSocket; authenticated: boolean; pairingId?: string; failedAuthAttempts: number; stateSubscription?: 'remote' | 'standalone' } & RemoteClient> = new Map();
     private readonly tlsService = new RemoteTlsService();
+    private readonly remoteAdvertisement = new RemoteAdvertisement();
     private tlsMaterial: RemoteTlsMaterial | null = null;
     private securityMode: RemoteSecurityMode = 'safe';
     private listenAddress = '127.0.0.1';
+    private listenInterfaceName: string | null = null;
     private advertisedAddress: string | null = null;
     private recommendedInterface: RemoteNetworkInterface | null = null;
     private activeInterfaces: RemoteNetworkInterface[] = [];
@@ -155,6 +158,10 @@ export class RemoteControlService extends EventEmitter {
     private discoveryPreviewGrants = new Map<string, DiscoveryPreviewGrantRecord>();
     private completedQueuePauses = new Map<string, CompletedDesktopQueuePause>();
     private queueHandoffPauseInProgress = false;
+    private networkRefreshInterval: ReturnType<typeof setInterval> | null = null;
+    private networkRefreshPromise: Promise<void> | null = null;
+    private networkRefreshRequested = false;
+    private networkLifecycleGeneration = 0;
 
     constructor(playerService: PlayerService, scraperService: ScraperService, playlistService: PlaylistService, authService: AuthService, database: Database, port: number = 9999) {
         super();
@@ -194,7 +201,7 @@ export class RemoteControlService extends EventEmitter {
                     };
                 }
             } catch (e) {
-                console.error('[RemoteService] Failed to resolve track stream:', e);
+                console.error('[RemoteService] Failed to resolve track stream.');
                 return null;
             }
         }
@@ -242,6 +249,7 @@ export class RemoteControlService extends EventEmitter {
 
     private async startInternal(): Promise<void> {
         if (this.isRunning) return;
+        this.networkLifecycleGeneration += 1;
 
         this.startError = null;
         const settings = this.database.getSettings();
@@ -250,7 +258,9 @@ export class RemoteControlService extends EventEmitter {
         try {
             const networkConfig = await this.resolveListenConfiguration(settings);
             this.listenAddress = networkConfig.listenAddress;
+            this.listenInterfaceName = networkConfig.listenInterfaceName;
             this.advertisedAddress = networkConfig.advertisedAddress;
+            this.recommendedInterface = networkConfig.recommendedInterface;
             this.activeInterfaces = networkConfig.interfaces;
             this.allowedHostAddresses = new Set(networkConfig.allowedHostAddresses);
         } catch (error) {
@@ -383,7 +393,7 @@ export class RemoteControlService extends EventEmitter {
                     if (SERIALIZED_MESSAGE_TYPES.has(message.type)) {
                         playlistChain = playlistChain.then(() =>
                             this.handleMessage(ws, message, clientId).catch((err) =>
-                                console.error('[RemoteService] Error handling message:', err)
+                                console.error('[RemoteService] Error handling remote message.')
                             )
                         );
                         await playlistChain;
@@ -391,7 +401,7 @@ export class RemoteControlService extends EventEmitter {
                         await this.handleMessage(ws, message, clientId);
                     }
                 } catch (err) {
-                    console.error('[RemoteService] Error handling message:', err);
+                    console.error('[RemoteService] Error handling remote message.');
                 }
             });
 
@@ -426,9 +436,7 @@ export class RemoteControlService extends EventEmitter {
                     this.server.off('error', onError);
                     this.isRunning = true;
                     this.generation += 1;
-                    const scheme = this.securityMode === 'safe' ? 'https' : 'http';
-                    const address = this.advertisedAddress ?? 'no pairing address selected';
-                    console.log(`[RemoteService] Listening on ${this.listenAddress}:${this.port}; pairing address ${scheme}://${address}:${this.port}`);
+                    console.log('[RemoteService] Remote listener started.');
                     this.emit('status-changed', true);
                     resolve();
                 });
@@ -438,12 +446,15 @@ export class RemoteControlService extends EventEmitter {
             this.wss = null;
             try {
                 this.server?.close();
-            } catch (closeError) {
-                console.warn('[RemoteService] Failed to close server after startup error:', closeError);
+            } catch {
+                console.warn('[RemoteService] Failed to close server after startup error.');
             }
             this.server = null;
             throw error;
         }
+
+        if (this.securityMode === 'safe') this.remoteAdvertisement.start(this.listenAddress, this.port);
+        this.startNetworkRefresh();
 
         // Listen for player events to broadcast
         this.playerService.on('state-changed', this.handleStateChanged);
@@ -456,7 +467,11 @@ export class RemoteControlService extends EventEmitter {
     }
 
     stop(): Promise<void> {
-        if (this.stoppingPromise) return this.stoppingPromise;
+        if (this.stoppingPromise) {
+            this.networkLifecycleGeneration += 1;
+            return this.stoppingPromise;
+        }
+        this.networkLifecycleGeneration += 1;
         const stopping = (async () => {
             const startup = this.startingPromise;
             if (startup) await startup.catch(() => undefined);
@@ -473,6 +488,12 @@ export class RemoteControlService extends EventEmitter {
         if (!this.isRunning) return;
 
         console.log('[RemoteService] Stopping remote control service...');
+
+        if (this.networkRefreshInterval) {
+            clearInterval(this.networkRefreshInterval);
+            this.networkRefreshInterval = null;
+        }
+        this.remoteAdvertisement.stop();
 
         for (const key of this.discoveryPreviewGrants.keys()) this.removeDiscoveryPreviewGrant(key);
 
@@ -493,8 +514,8 @@ export class RemoteControlService extends EventEmitter {
                 if (client.ws.readyState === WebSocket.OPEN || client.ws.readyState === WebSocket.CONNECTING) {
                     client.ws.terminate(); // terminate is more aggressive than close()
                 }
-            } catch (err) {
-                console.error('[RemoteService] Error terminating client during shutdown:', err);
+            } catch {
+                console.error('[RemoteService] Error terminating client during shutdown.');
             }
         });
         for (const lease of Array.from(this.queuePauseLeases.values())) {
@@ -538,15 +559,123 @@ export class RemoteControlService extends EventEmitter {
         this.emit('paired-devices-changed', this.getConnectedDevices());
     }
 
+    private startNetworkRefresh(): void {
+        if (this.networkRefreshInterval) clearInterval(this.networkRefreshInterval);
+        this.networkRefreshInterval = setInterval(() => {
+            void this.refreshNetworkState();
+        }, 30_000);
+        this.networkRefreshInterval.unref?.();
+    }
+
+    private refreshNetworkState(): Promise<void> {
+        if (this.stoppingPromise || !this.isRunning || !this.server) return Promise.resolve();
+        if (this.networkRefreshPromise) {
+            this.networkRefreshRequested = true;
+            return this.networkRefreshPromise;
+        }
+        const refresh = (async () => {
+            do {
+                this.networkRefreshRequested = false;
+                await this.refreshNetworkStateInternal(
+                    this.networkLifecycleGeneration,
+                    this.generation,
+                    this.server,
+                );
+            } while (this.networkRefreshRequested && !this.stoppingPromise && this.isRunning && this.server);
+        })();
+        this.networkRefreshPromise = refresh;
+        void refresh.finally(() => {
+            if (this.networkRefreshPromise === refresh) this.networkRefreshPromise = null;
+        }).catch(() => undefined);
+        return refresh;
+    }
+
+    private async refreshNetworkStateInternal(
+        lifecycleGeneration: number,
+        generation: number,
+        listener: unknown,
+    ): Promise<void> {
+        if (!this.isCurrentNetworkRefresh(lifecycleGeneration, generation, listener)) return;
+        try {
+            const settings = this.database.getSettings();
+            const configuredMode = settings?.remoteSecurityMode ?? 'safe';
+            if (configuredMode !== this.securityMode) {
+                await this.stop();
+                if (this.networkLifecycleGeneration !== lifecycleGeneration + 1) return;
+                await this.start();
+                return;
+            }
+
+            const networkConfig = await this.resolveListenConfiguration(settings);
+            if (!this.isCurrentNetworkRefresh(lifecycleGeneration, generation, listener)) return;
+            this.recommendedInterface = networkConfig.recommendedInterface;
+            if (
+                networkConfig.listenAddress !== this.listenAddress ||
+                networkConfig.listenInterfaceName !== this.listenInterfaceName
+            ) {
+                await this.stop();
+                if (this.networkLifecycleGeneration !== lifecycleGeneration + 1) return;
+                await this.start();
+                return;
+            }
+
+            const currentAddresses = this.activeInterfaces.map((networkInterface) => networkInterface.address).sort();
+            const nextAddresses = networkConfig.interfaces.map((networkInterface) => networkInterface.address).sort();
+            if (
+                currentAddresses.length === nextAddresses.length &&
+                currentAddresses.every((address, index) => address === nextAddresses[index]) &&
+                networkConfig.advertisedAddress === this.advertisedAddress
+            ) return;
+
+            if (this.securityMode === 'safe') {
+                const material = await this.tlsService.getMaterial(nextAddresses);
+                if (!this.isCurrentNetworkRefresh(lifecycleGeneration, generation, listener)) return;
+                const server = this.server as { setSecureContext?: (options: { key: string; cert: string; minVersion: string }) => void } | null;
+                if (!server?.setSecureContext) throw new Error('Remote TLS listener cannot refresh its certificate.');
+                server.setSecureContext({ key: material.key, cert: material.cert, minVersion: 'TLSv1.2' });
+                this.tlsMaterial = material;
+            }
+            if (!this.isCurrentNetworkRefresh(lifecycleGeneration, generation, listener)) return;
+            this.startError = null;
+            this.listenInterfaceName = networkConfig.listenInterfaceName;
+            this.listenAddress = networkConfig.listenAddress;
+            this.advertisedAddress = networkConfig.advertisedAddress;
+            this.activeInterfaces = networkConfig.interfaces;
+            this.allowedHostAddresses = new Set(networkConfig.allowedHostAddresses);
+            if (this.securityMode === 'safe' && this.tlsMaterial) this.remoteAdvertisement.start(this.listenAddress, this.port);
+        } catch {
+            if (!this.isCurrentNetworkRefresh(lifecycleGeneration, generation, listener)) return;
+            this.remoteAdvertisement.stop();
+            this.advertisedAddress = null;
+            this.recommendedInterface = null;
+            this.listenInterfaceName = null;
+            this.activeInterfaces = [];
+            this.allowedHostAddresses.clear();
+            this.startError = 'Remote network interface is temporarily unavailable.';
+            this.emit('status-changed', true);
+            console.warn('[RemoteService] Local remote network is unavailable; discovery was withdrawn.');
+        }
+    }
+
+    private isCurrentNetworkRefresh(lifecycleGeneration: number, generation: number, listener: unknown): boolean {
+        return !this.stoppingPromise &&
+            this.isRunning &&
+            this.networkLifecycleGeneration === lifecycleGeneration &&
+            this.generation === generation &&
+            this.server === listener;
+    }
+
 
     private async resolveListenConfiguration(settings: AppSettings | null): Promise<{
         listenAddress: string;
+        listenInterfaceName: string;
         advertisedAddress: string | null;
         interfaces: RemoteNetworkInterface[];
         allowedHostAddresses: string[];
+        recommendedInterface: RemoteNetworkInterface | null;
     }> {
         const interfaces = this.getAvailableInterfaces();
-        this.recommendedInterface = await this.getRecommendedInterface(interfaces);
+        const recommendedInterface = await this.getRecommendedInterface(interfaces);
 
         const selectedInterface = settings?.remoteInterfaceName
             ? interfaces.find((networkInterface) => networkInterface.name === settings.remoteInterfaceName)
@@ -555,15 +684,17 @@ export class RemoteControlService extends EventEmitter {
             throw new Error('The selected network interface is unavailable. Choose another interface or use the recommended interface.');
         }
 
-        const listenInterface = selectedInterface ?? this.recommendedInterface;
+        const listenInterface = selectedInterface ?? recommendedInterface;
         if (!listenInterface) {
             throw new Error('Could not identify the recommended network interface. Choose an available interface.');
         }
         return {
             listenAddress: listenInterface.address,
+            listenInterfaceName: listenInterface.name,
             advertisedAddress: listenInterface.address,
             interfaces,
             allowedHostAddresses: [listenInterface.address],
+            recommendedInterface,
         };
     }
 
@@ -1093,7 +1224,7 @@ export class RemoteControlService extends EventEmitter {
         if (PLAYLIST_MUTATING_TYPES.has(type) && this.clients.get(clientId)?.deviceInfo) {
             const mode = this.database.getSettings()?.playlistSyncMode ?? 'two-way';
             if (mode === 'desktop-to-mobile' || mode === 'disabled') {
-                console.log(`[RemoteService] Dropped ${type} from mobile client (sync mode: ${mode})`);
+                console.log('[RemoteService] Dropped mobile playlist change because sync is disabled for this direction.');
                 return;
             }
         }
@@ -1118,7 +1249,7 @@ export class RemoteControlService extends EventEmitter {
                         appVersion: payload.appVersion || 'unknown',
                         device: payload.device || 'unknown'
                     };
-                    console.log(`[RemoteService] Client ${clientId} identified: ${payload.platform}/${payload.device} v${payload.appVersion}`);
+                    console.log('[RemoteService] Mobile client identified.');
                     this.emit('connections-changed', this.getStatus().connections);
                 }
                 break;
@@ -1127,7 +1258,7 @@ export class RemoteControlService extends EventEmitter {
                 await this.playerService.play();
                 break;
             case 'pause':
-                console.log(`[RemoteService] Pause received from client ${clientId}`);
+                console.log('[RemoteService] Pause received from mobile client.');
                 this.playerService.pause();
                 break;
             case 'next':
@@ -1156,7 +1287,7 @@ export class RemoteControlService extends EventEmitter {
                     const limit = payload?.limit || 250; // Default limit
                     const query = payload?.query ? String(payload.query).toLowerCase().trim() : '';
 
-                    console.log(`[RemoteService] Get Collection: offset=${offset}, limit=${limit}, query="${query}", forceRefresh=${forceRefresh}`);
+                    console.log('[RemoteService] Collection requested.');
 
                     const includeWishlist = payload?.includeWishlist;
                     const sortKey = payload?.sortKey || 'default';
@@ -1226,7 +1357,7 @@ export class RemoteControlService extends EventEmitter {
                     };
                     this.sendToClient(ws, 'collection-data', simplifiedCollection);
                 } catch (e) {
-                    console.error('[RemoteService] Error processing get-collection:', e);
+                    console.error('[RemoteService] Error processing collection request.');
                     this.sendToClient(ws, 'error', { message: 'Failed to fetch collection' });
                 }
                 break;
@@ -1271,7 +1402,7 @@ export class RemoteControlService extends EventEmitter {
 
                     this.sendToClient(ws, 'artist-collection-data', artistCollection);
                 } catch (e) {
-                    console.error('[RemoteService] Error processing get-artist-collection:', e);
+                    console.error('[RemoteService] Error processing artist collection request.');
                     this.sendToClient(ws, 'error', { message: 'Failed to fetch artist collection' });
                 }
                 break;
@@ -1281,7 +1412,7 @@ export class RemoteControlService extends EventEmitter {
                     const stations = await this.scraperService.getRadioStations();
                     this.sendToClient(ws, 'radio-data', stations);
                 } catch (e) {
-                    console.error('[RemoteService] Error processing get-radio-stations:', e);
+                    console.error('[RemoteService] Error processing radio station request.');
                 }
                 break;
             }
@@ -1313,7 +1444,7 @@ export class RemoteControlService extends EventEmitter {
                     const playlists = await this.scraperService.fetchBandcampPlaylists();
                     this.sendToClient(ws, 'bandcamp-playlists-data', playlists);
                 } catch (e) {
-                    console.error('[RemoteService] Error processing get-bandcamp-playlists:', e);
+                    console.error('[RemoteService] Error processing playlist request.');
                 }
                 break;
             }
@@ -1322,7 +1453,7 @@ export class RemoteControlService extends EventEmitter {
                     const artists = this.database.getArtists();
                     this.sendToClient(ws, 'artists-data', artists);
                 } catch (e) {
-                    console.error('[RemoteService] Error processing get-artists:', e);
+                    console.error('[RemoteService] Error processing artist request.');
                 }
                 break;
             }
@@ -1403,7 +1534,7 @@ export class RemoteControlService extends EventEmitter {
                 break;
             case 'play-album': {
                 if (!this.isAllowedBandcampUrl(payload)) {
-                    console.error('[RemoteService] Invalid play-album payload:', payload);
+                    console.error('[RemoteService] Invalid play-album request.');
                     return;
                 }
                 this.playerService.markHandoffAction();
@@ -1417,7 +1548,7 @@ export class RemoteControlService extends EventEmitter {
             }
             case 'play-bandcamp-playlist': {
                 if (!this.isAllowedBandcampUrl(payload)) {
-                    console.error('[RemoteService] Invalid play-bandcamp-playlist payload:', payload);
+                    console.error('[RemoteService] Invalid playlist playback request.');
                     return;
                 }
                 this.playerService.markHandoffAction();
@@ -1468,7 +1599,7 @@ export class RemoteControlService extends EventEmitter {
                     this.playerService.addToQueue(track, 'collection');
                     await this.playerService.playIndex(0);
                 } else {
-                    console.error('[RemoteService] Could not play track, missing stream URL:', payload.title);
+                console.error('[RemoteService] Could not play track because its stream URL is unavailable.');
                 }
                 break;
             }
@@ -1486,7 +1617,7 @@ export class RemoteControlService extends EventEmitter {
                     return;
                 }
                 this.playerService.markHandoffAction();
-                console.log(`[RemoteService] Received add-album-to-queue for ${payload.albumUrl}`);
+                console.log('[RemoteService] Received add-album-to-queue request.');
                 try {
                     let tracks: Track[] | null = null;
 
@@ -1514,7 +1645,7 @@ export class RemoteControlService extends EventEmitter {
                         console.error('[RemoteService] Failed to fetch album details or no tracks');
                     }
                 } catch (e) {
-                    console.error('[RemoteService] Error processing add-album-to-queue:', e);
+                    console.error('[RemoteService] Error processing add-album-to-queue request.');
                 }
                 break;
             }
@@ -1651,7 +1782,7 @@ export class RemoteControlService extends EventEmitter {
                 this.handleQueueTransferAbort(ws, clientId, payload);
                 break;
             default:
-                console.warn('[RemoteService] Unknown message type:', type);
+                console.warn('[RemoteService] Ignored an unknown message type.');
         }
     }
 
@@ -2445,12 +2576,12 @@ export class RemoteControlService extends EventEmitter {
                     try {
                         client.ws.send(outgoing);
                     } catch (err) {
-                        console.error('[RemoteService] Error sending to client:', err);
+                        console.error('[RemoteService] Error sending remote update.');
                     }
                 }
             });
         } catch (e) {
-            console.error('[RemoteService] Error stringifying broadcast payload:', e);
+            console.error('[RemoteService] Error preparing remote update.');
         }
     }
 
@@ -2508,7 +2639,7 @@ export class RemoteControlService extends EventEmitter {
 
         fs.readFile(indexPath, 'utf8', (err, html) => {
             if (err) {
-                console.error('[RemoteService] Error reading index.html:', err);
+                console.error('[RemoteService] Error reading the remote page.');
                 res.writeHead(500);
                 res.end('Error loading remote interface');
                 return;

@@ -14,14 +14,26 @@ interface PairingCredentials {
     caFingerprint: string;
 }
 
+interface PendingStateCheck {
+    attemptId: number;
+    timer: ReturnType<typeof setTimeout>;
+    unsubscribe: () => void;
+    finish: (received: boolean) => void;
+}
+
 export interface RemoteConnectionOptions {
     mode?: RemoteSecurityMode;
     pairingCode?: string;
     caFingerprint?: string;
     port?: number;
+    recovery?: boolean;
+    credentialHost?: string;
+    expectedDeviceId?: string;
+    networkId?: string;
 }
 
 const getCredentialKey = (host: string) => `remote_pairing_${host.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+const STATEFUL_CONTROL_TYPES = new Set(['play', 'pause', 'next', 'previous', 'seek', 'toggle-shuffle', 'set-repeat']);
 
 class WebSocketService {
     private ws: WebSocket | null = null;
@@ -35,51 +47,78 @@ class WebSocketService {
     private isExplicitlyClosed = false;
     private socketOpen = false;
     private isAuthenticated = false;
+    private hasFreshState = false;
+    private expectedDeviceId: string | null = null;
+    private authenticatedDeviceId: string | null = null;
+    private credentialHost: string | null = null;
     private connectionGeneration = 0;
     private capabilities = new Set<string>();
+    private pendingInitialMessages = new Map<string, unknown>();
+    private initialStateRequestedAttemptId: number | null = null;
     private pendingPairing: Map<string, unknown> | null = null;
     private nativeSubscriptions: Array<{ remove: () => void }> = [];
+    private activeAttemptId: number | null = null;
+    private pendingStateChecks = new Set<PendingStateCheck>();
+    private revokedAttemptId: number | null = null;
+    private credentialWriteQueue: Promise<void> = Promise.resolve();
+    private controlProbeTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor() {
         if (pinnedWebSocketEmitter) {
             this.nativeSubscriptions = [
-                pinnedWebSocketEmitter.addListener('onOpen', () => this.handleOpen()),
-                pinnedWebSocketEmitter.addListener('onMessage', (event) => this.handleRawMessage(event.data)),
-                pinnedWebSocketEmitter.addListener('onClose', (event) => this.handleClose(event.code, event.reason)),
-                pinnedWebSocketEmitter.addListener('onError', (event) => this.handleError(event.message)),
+                pinnedWebSocketEmitter.addListener('onOpen', event => this.handleOpen(event.attemptId)),
+                pinnedWebSocketEmitter.addListener('onMessage', event => this.handleRawMessage(event.data, event.attemptId)),
+                pinnedWebSocketEmitter.addListener('onClose', event => this.handleClose(event.code, event.reason, event.attemptId)),
+                pinnedWebSocketEmitter.addListener('onError', event => this.handleError(event.message, event.kind, event.attemptId)),
             ];
         }
     }
 
     async connect(host: string, optionsOrPort: RemoteConnectionOptions | number = {}): Promise<void> {
-        this.isExplicitlyClosed = true;
-        this.stopReconnect();
         this.closeSocket();
+        const generation = this.connectionGeneration;
+        this.isExplicitlyClosed = true;
         const normalizedHost = host.replace(/^https?:\/\//i, '').replace(/\/$/, '').trim();
         if (!isLanRemoteHost(normalizedHost)) {
             this.failClosed('Enter the desktop IPv4 address on your local network.');
             return;
         }
         const options = typeof optionsOrPort === 'number' ? { port: optionsOrPort } : optionsOrPort;
+        const mode = options.mode ?? await loadRemoteSecurityMode();
+        if (generation !== this.connectionGeneration) return;
         this.host = normalizedHost;
-        this.mode = options.mode ?? await loadRemoteSecurityMode();
+        this.credentialHost = options.credentialHost || normalizedHost;
+        this.expectedDeviceId = options.expectedDeviceId || null;
+        this.authenticatedDeviceId = null;
+        this.hasFreshState = false;
+        this.pendingInitialMessages.clear();
+        this.initialStateRequestedAttemptId = null;
+        this.mode = mode;
         await saveRemoteSecurityMode(this.mode);
+        if (generation !== this.connectionGeneration) return;
         this.pairingCode = options.pairingCode?.trim() || null;
-        this.caFingerprint = options.caFingerprint?.replace(/:/g, '').toLowerCase() || null;
-        this.reconnectAttempts = 0;
+        this.caFingerprint = options.caFingerprint ? normalizeFingerprint(options.caFingerprint) : null;
         this.isAuthenticated = false;
         this.socketOpen = false;
 
-        try {
-            const serializedCredentials = await SecureStore.getItemAsync(getCredentialKey(normalizedHost));
-            this.credentials = serializedCredentials ? JSON.parse(serializedCredentials) as PairingCredentials : null;
-        } catch {
-            this.credentials = null;
+        this.credentials = null;
+        if (this.mode === 'safe') {
+            try {
+                const serializedCredentials = await SecureStore.getItemAsync(getCredentialKey(this.credentialHost));
+                if (generation !== this.connectionGeneration) return;
+                const stored = parsePairingCredentials(serializedCredentials);
+                if (stored && (!this.caFingerprint || normalizeFingerprint(stored.caFingerprint) === this.caFingerprint) &&
+                    (!this.expectedDeviceId || stored.deviceId === this.expectedDeviceId)) {
+                    this.credentials = stored;
+                    this.expectedDeviceId ||= stored.deviceId;
+                    this.caFingerprint ||= normalizeFingerprint(stored.caFingerprint);
+                }
+            } catch {
+                this.credentials = null;
+            }
         }
+        if (generation !== this.connectionGeneration) return;
 
-        if (!this.caFingerprint && this.credentials) {
-            this.caFingerprint = this.credentials.caFingerprint;
-        }
         if (this.mode === 'safe' && !this.caFingerprint) {
             this.failClosed('Scan the desktop pairing QR code or enter its certificate fingerprint first.');
             return;
@@ -89,21 +128,29 @@ class WebSocketService {
         const protocol = this.mode === 'safe' ? 'wss' : 'ws';
         this.url = `${protocol}://${normalizedHost}:${port}`;
         this.isExplicitlyClosed = false;
-        this.openSocket();
+        this.activeAttemptId = generation;
+        this.openSocket(generation, options);
     }
 
-    private openSocket(): void {
+    private openSocket(attemptId: number, options: RemoteConnectionOptions): void {
         if (!this.url) return;
-        this.stopReconnect();
-        this.closeSocket();
+        if (this.activeAttemptId !== attemptId) return;
 
         if (Platform.OS !== 'web') {
             if (!PinnedWebSocket || !pinnedWebSocketEmitter) {
                 this.failClosed('The secure mobile transport is missing. Update or reinstall the mobile app.');
                 return;
             }
-            void PinnedWebSocket.connect(this.url, this.mode === 'safe' ? this.caFingerprint : null)
-                .catch((error: unknown) => this.failClosed(error instanceof Error ? error.message : 'Could not connect securely.'));
+            void PinnedWebSocket.connect(
+                this.url,
+                this.mode === 'safe' ? this.caFingerprint : null,
+                attemptId,
+                options.networkId || null,
+                options.recovery === true,
+            ).catch((error: unknown) => {
+                if (this.activeAttemptId !== attemptId) return;
+                this.failClosed(error instanceof Error ? error.message : 'Could not connect securely.');
+            });
             return;
         }
 
@@ -114,41 +161,43 @@ class WebSocketService {
         const socket = new WebSocket(this.url);
         this.ws = socket;
         socket.onopen = () => {
-            if (this.ws !== socket) return;
-            this.handleOpen();
+            if (this.ws !== socket || this.activeAttemptId !== attemptId) return;
+            this.handleOpen(attemptId);
         };
         socket.onmessage = (event) => {
-            if (this.ws === socket) this.handleRawMessage(String(event.data));
+            if (this.ws === socket && this.activeAttemptId === attemptId) this.handleRawMessage(String(event.data), attemptId);
         };
         socket.onclose = (event) => {
-            if (this.ws === socket) this.handleClose(event.code, event.reason);
+            if (this.ws === socket && this.activeAttemptId === attemptId) this.handleClose(event.code, event.reason, attemptId);
         };
         socket.onerror = () => {
-            if (this.ws === socket) this.handleError('Connection failed. Check the address and certificate trust.');
+            if (this.ws === socket && this.activeAttemptId === attemptId) {
+                this.handleError('Connection failed. Check the address and certificate trust.', 'transport', attemptId);
+            }
         };
     }
 
-    private handleOpen(): void {
+    private handleOpen(attemptId: number): void {
+        if (this.activeAttemptId !== attemptId) return;
         this.socketOpen = true;
-        this.stopReconnect();
         if (this.mode === 'unsafe') {
             this.isAuthenticated = true;
-            this.emit('connection-status', 'connected');
+            this.emit('connection-status', 'connecting');
             this.sendIdentify();
         } else {
             this.emit('connection-status', 'connecting');
         }
     }
 
-    private handleRawMessage(raw: string): void {
+    private handleRawMessage(raw: string, attemptId: number): void {
+        if (this.activeAttemptId !== attemptId) return;
         try {
-            const message = JSON.parse(raw);
-            if (message.type === 'capabilities') {
-                this.capabilities = new Set(Array.isArray(message.payload?.capabilities)
-                    ? message.payload.capabilities.filter((value: unknown): value is string => typeof value === 'string')
-                    : []);
-            }
-            if (message.type === 'authentication-required') {
+            const message = JSON.parse(raw) as { type?: unknown; payload?: unknown };
+            if (typeof message.type !== 'string') return;
+            const type = message.type;
+            const payload = message.payload;
+            if (type === 'state-changed') this.cancelControlProbe();
+            if (type === 'authentication-required') {
                 if (this.credentials) {
                     this.send('authenticate', {
                         deviceId: this.credentials.deviceId,
@@ -164,76 +213,134 @@ class WebSocketService {
                 }
                 return;
             }
-            if (message.type === 'authenticated') {
+            if (type === 'authenticated') {
                 if (this.pendingPairing) return;
+                const authenticatedPayload = payload && typeof payload === 'object' ? payload as Record<string, unknown> : null;
+                const deviceId = typeof authenticatedPayload?.deviceId === 'string' ? authenticatedPayload.deviceId : null;
+                if (this.mode !== 'safe' || !deviceId || (this.expectedDeviceId && deviceId !== this.expectedDeviceId) ||
+                    (this.credentials && deviceId !== this.credentials.deviceId)) {
+                    this.failClosed('The paired desktop identity changed. Connect to the chosen desktop again.', 'terminal');
+                    return;
+                }
                 this.isAuthenticated = true;
-                this.emit('connection-status', 'connected');
+                this.authenticatedDeviceId = deviceId;
+                this.emit('connection-status', 'connecting');
                 this.sendIdentify();
                 return;
             }
-            if (message.type === 'paired') {
-                void this.savePairing(message.payload as PairingCredentials);
+            if (type === 'paired') {
+                void this.savePairing(payload, attemptId);
                 return;
             }
-            if (message.type === 'authentication-failed') {
+            if (type === 'authentication-failed') {
                 if (this.mode === 'safe' && this.pairingCode && this.socketOpen) {
-                    this.credentials = null;
-                    if (this.host) {
-                        void SecureStore.deleteItemAsync(getCredentialKey(this.host)).catch(() => undefined);
-                    }
-                    this.send('pair', {
-                        code: this.pairingCode,
-                        deviceInfo: this.getDeviceInfo(),
-                    });
+                    void this.retryPairingAfterAuthenticationFailure(attemptId);
                     return;
                 }
-                void this.clearCredentials();
+                void this.clearActiveCredentials();
                 this.failClosed('This pairing was revoked. Pair the device again from the desktop.');
                 return;
             }
-            if (message.type === 'pairing-failed' || message.type === 'pairing-rejected') {
-                this.failClosed(message.payload?.message || 'The desktop rejected this pairing request.');
+            if (type === 'pairing-failed' || type === 'pairing-rejected') {
+                const errorPayload = payload && typeof payload === 'object' ? payload as Record<string, unknown> : null;
+                this.failClosed(typeof errorPayload?.message === 'string' ? errorPayload.message : 'The desktop rejected this pairing request.');
                 return;
             }
-            if (message.type === 'disconnect') {
+            if (type === 'disconnect') {
                 this.isExplicitlyClosed = true;
-                this.closeSocket();
+                this.closeSocket(attemptId);
                 this.emit('connection-status', 'disconnected', true);
                 return;
             }
-            if (['capabilities', 'state-changed', 'queue-handoff-status'].includes(message.type) &&
+            if (['capabilities', 'state-changed', 'queue-handoff-status'].includes(type) &&
                 this.mode === 'safe' && !this.isAuthenticated) {
-                this.pendingPairing?.set(message.type, message.payload);
+                this.pendingPairing?.set(type, payload);
                 return;
             }
-            this.emit(message.type, message.payload);
-        } catch (error) {
-            console.error('Failed to parse remote message', error);
+            if (type === 'capabilities') {
+                const capabilitiesPayload = payload && typeof payload === 'object' ? payload as Record<string, unknown> : null;
+                this.capabilities = new Set(Array.isArray(capabilitiesPayload?.capabilities)
+                    ? capabilitiesPayload.capabilities.filter((value: unknown): value is string => typeof value === 'string')
+                    : []);
+                if (!this.hasFreshState) {
+                    this.pendingInitialMessages.set(type, payload);
+                    return;
+                }
+            }
+            if (type === 'queue-handoff-status' && !this.hasFreshState) {
+                this.pendingInitialMessages.set(type, payload);
+                return;
+            }
+            if (type === 'state-changed') {
+                if (!this.isAuthenticated) return;
+                if (!isUsableRemoteSnapshot(payload)) {
+                    if (!this.hasFreshState && this.initialStateRequestedAttemptId !== attemptId) {
+                        this.initialStateRequestedAttemptId = attemptId;
+                        this.send('get-state');
+                    }
+                    return;
+                }
+                if (!this.hasFreshState) {
+                    this.hasFreshState = true;
+                    this.initialStateRequestedAttemptId = null;
+                    for (const initialType of ['capabilities', 'queue-handoff-status']) {
+                        if (this.pendingInitialMessages.has(initialType)) this.emit(initialType, this.pendingInitialMessages.get(initialType));
+                    }
+                    this.pendingInitialMessages.clear();
+                    this.emit('state-changed', payload);
+                    this.emit('connection-ready', {
+                        host: this.host,
+                        mode: this.mode,
+                        deviceId: this.authenticatedDeviceId,
+                        generation: this.connectionGeneration,
+                    });
+                    this.emit('connection-status', 'connected');
+                    return;
+                }
+                this.emit('state-changed', payload);
+                return;
+            }
+            this.emit(type, payload);
+        } catch {
+            console.error('Failed to parse remote message.');
         }
     }
 
-    private async savePairing(payload: PairingCredentials): Promise<void> {
-        if (!this.host || !payload?.deviceId || !payload.token || !payload.caFingerprint) {
+    private async savePairing(rawPayload: unknown, attemptId: number): Promise<void> {
+        const payload = parsePairingCredentials(rawPayload);
+        const fingerprint = payload ? normalizeFingerprint(payload.caFingerprint) : null;
+        if (!this.host || this.mode !== 'safe' || !payload || !fingerprint ||
+            (this.caFingerprint && fingerprint !== this.caFingerprint) ||
+            (this.expectedDeviceId && payload.deviceId !== this.expectedDeviceId)) {
             this.failClosed('The desktop returned an incomplete pairing response.');
             return;
         }
         if (this.pendingPairing) return;
         const generation = this.connectionGeneration;
         const host = this.host;
+        const credentialHost = this.credentialHost;
+        if (!credentialHost || this.activeAttemptId !== attemptId) return;
         const messages = new Map<string, unknown>();
         this.pendingPairing = messages;
         try {
-            await SecureStore.setItemAsync(getCredentialKey(host), JSON.stringify(payload));
-            if (generation !== this.connectionGeneration || !this.socketOpen || this.isExplicitlyClosed) return;
+            await this.serializeCredentialMutation(() => {
+                if (generation !== this.connectionGeneration || this.activeAttemptId !== attemptId || this.credentialHost !== credentialHost) return;
+                return SecureStore.setItemAsync(getCredentialKey(credentialHost), JSON.stringify({ ...payload, caFingerprint: fingerprint }));
+            });
+            if (generation !== this.connectionGeneration || this.activeAttemptId !== attemptId || !this.socketOpen || this.isExplicitlyClosed) return;
             this.pendingPairing = null;
-            this.credentials = payload;
-            this.caFingerprint = payload.caFingerprint.replace(/:/g, '').toLowerCase();
+            this.credentials = { ...payload, caFingerprint: fingerprint };
+            this.expectedDeviceId = payload.deviceId;
+            this.caFingerprint = fingerprint;
             this.isAuthenticated = true;
-            this.emit('connection-status', 'connected');
+            this.authenticatedDeviceId = payload.deviceId;
+            this.emit('connection-status', 'connecting');
             this.sendIdentify();
             for (const type of ['capabilities', 'state-changed', 'queue-handoff-status']) {
                 if (generation !== this.connectionGeneration || !this.isAuthenticated) return;
-                if (messages.has(type)) this.emit(type, messages.get(type));
+                if (messages.has(type)) {
+                    this.handleRawMessage(JSON.stringify({ type, payload: messages.get(type) }), attemptId);
+                }
             }
             this.emit('paired-device', { host });
         } catch {
@@ -243,38 +350,84 @@ class WebSocketService {
         }
     }
 
-    private async clearCredentials(): Promise<void> {
-        if (this.host) await SecureStore.deleteItemAsync(getCredentialKey(this.host)).catch(() => undefined);
-        this.credentials = null;
+    private async clearActiveCredentials(): Promise<void> {
+        if (this.mode !== 'safe' || !this.credentialHost || !this.credentials ||
+            (this.expectedDeviceId && this.credentials.deviceId !== this.expectedDeviceId) ||
+            (this.caFingerprint && normalizeFingerprint(this.credentials.caFingerprint) !== this.caFingerprint)) return;
+        const credentialHost = this.credentialHost;
+        const credentials = this.credentials;
+        const key = getCredentialKey(credentialHost);
+        const deleted = await this.serializeCredentialMutation(async () => {
+            if (this.credentialHost !== credentialHost || this.credentials !== credentials) return false;
+            const current = await SecureStore.getItemAsync(key).catch(() => null);
+            if (this.credentialHost !== credentialHost || this.credentials !== credentials) return false;
+            const stored = parsePairingCredentials(current);
+            if (!stored || stored.deviceId !== credentials.deviceId || stored.token !== credentials.token ||
+                normalizeFingerprint(stored.caFingerprint) !== normalizeFingerprint(credentials.caFingerprint)) return false;
+            await SecureStore.deleteItemAsync(key);
+            return true;
+        }).catch(() => false);
+        if (deleted && this.credentials === credentials) this.credentials = null;
     }
 
-    private handleError(message: string): void {
+    private async retryPairingAfterAuthenticationFailure(attemptId: number): Promise<void> {
+        const generation = this.connectionGeneration;
+        await this.clearActiveCredentials();
+        if (generation !== this.connectionGeneration || this.activeAttemptId !== attemptId || !this.socketOpen || !this.pairingCode) return;
+        this.credentials = null;
+        this.send('pair', {
+            code: this.pairingCode,
+            deviceInfo: this.getDeviceInfo(),
+        });
+    }
+
+    private serializeCredentialMutation<T>(operation: () => Promise<T> | T): Promise<T> {
+        const next = this.credentialWriteQueue.then(operation, operation);
+        this.credentialWriteQueue = next.then(() => undefined, () => undefined);
+        return next;
+    }
+
+    private handleError(message: string, kind: 'trust-mismatch' | 'trust-failure' | 'transport' | undefined, attemptId: number): void {
+        if (this.activeAttemptId !== attemptId) return;
         this.emit('connection-error', message);
-        if (this.mode === 'safe' && !this.isAuthenticated) {
-            this.failClosed(message);
+        if (this.mode === 'safe' && (kind === 'trust-mismatch' || /certificate does not match the paired host/i.test(message))) {
+            this.isExplicitlyClosed = true;
+            this.closeSocket(attemptId);
+            this.emit('connection-failed', { kind: 'trust-mismatch', message });
+            this.emit('connection-status', 'disconnected', false);
         }
     }
 
-    private handleClose(_code: number, _reason: string): void {
+    private handleClose(code: number, _reason: string, attemptId: number): void {
+        if (this.activeAttemptId !== attemptId) return;
         this.connectionGeneration++;
+        this.activeAttemptId = null;
         this.capabilities.clear();
         this.pendingPairing = null;
+        this.pendingInitialMessages.clear();
+        this.initialStateRequestedAttemptId = null;
         this.socketOpen = false;
         if (this.isExplicitlyClosed) return;
-        this.emit('connection-status', 'disconnected', false);
-        if (this.mode === 'unsafe' || this.isAuthenticated) {
-            this.isAuthenticated = false;
-            this.startReconnect();
-        } else {
-            this.isExplicitlyClosed = true;
+        if (code === 4001) {
+            if (this.revokedAttemptId !== attemptId) {
+                this.revokedAttemptId = attemptId;
+                void this.clearActiveCredentials();
+            }
+            this.failClosed('This pairing was revoked. Pair the device again from the desktop.', 'terminal');
+            return;
         }
+        this.emit('connection-status', 'disconnected', false);
+        this.isAuthenticated = false;
+        this.hasFreshState = false;
     }
 
-    private failClosed(message: string): void {
+    private failClosed(message: string, kind: 'terminal' | 'invalid' = 'terminal'): void {
         this.isExplicitlyClosed = true;
-        this.stopReconnect();
-        this.closeSocket();
+        const attemptId = this.activeAttemptId;
+        if (attemptId !== null) this.closeSocket(attemptId);
+        else this.closeSocket();
         this.emit('connection-error', message);
+        this.emit('connection-failed', { kind, message });
         this.emit('connection-status', 'disconnected', true);
     }
 
@@ -294,18 +447,75 @@ class WebSocketService {
     send(type: string, payload?: any): void {
         const data = JSON.stringify({ type, payload });
         if (Platform.OS !== 'web') {
-            if (this.socketOpen) PinnedWebSocket?.send(data);
+            if (this.socketOpen && this.activeAttemptId !== null) {
+                const sent = PinnedWebSocket?.send(data, this.activeAttemptId);
+                if (sent === false) {
+                    this.interrupt();
+                    return;
+                }
+            }
+            if (STATEFUL_CONTROL_TYPES.has(type) && this.isConnected() && this.activeAttemptId !== null) {
+                this.scheduleControlProbe(this.activeAttemptId);
+            }
             return;
         }
-        if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(data);
+        if (this.ws?.readyState === WebSocket.OPEN) {
+            this.ws.send(data);
+            if (STATEFUL_CONTROL_TYPES.has(type) && this.isConnected() && this.activeAttemptId !== null) {
+                this.scheduleControlProbe(this.activeAttemptId);
+            }
+        } else if (STATEFUL_CONTROL_TYPES.has(type) && this.isConnected()) {
+            this.interrupt();
+        }
+    }
+
+    private scheduleControlProbe(attemptId: number): void {
+        this.cancelControlProbe();
+        this.controlProbeTimer = setTimeout(() => {
+            this.controlProbeTimer = null;
+            if (this.activeAttemptId !== attemptId || !this.isConnected()) return;
+            void this.verifyCurrentState(3000).then(received => {
+                if (!received && this.activeAttemptId === attemptId) this.interrupt();
+            });
+        }, 2000);
+    }
+
+    private cancelControlProbe(): void {
+        if (this.controlProbeTimer) clearTimeout(this.controlProbeTimer);
+        this.controlProbeTimer = null;
     }
 
     isConnected(): boolean {
-        return this.mode === 'safe' ? this.isAuthenticated : this.socketOpen;
+        return this.isAuthenticated && this.hasFreshState;
     }
 
     getConnectionGeneration(): number {
         return this.connectionGeneration;
+    }
+
+    verifyCurrentState(timeoutMs = 5000): Promise<boolean> {
+        const attemptId = this.activeAttemptId;
+        if (!this.isConnected() || attemptId === null) return Promise.resolve(false);
+        return new Promise(resolve => {
+            let complete = false;
+            let unsubscribe: () => void = () => undefined;
+            let check: PendingStateCheck | null = null;
+            const finish = (received: boolean) => {
+                if (complete) return;
+                complete = true;
+                clearTimeout(timer);
+                unsubscribe();
+                if (check) this.pendingStateChecks.delete(check);
+                resolve(received);
+            };
+            unsubscribe = this.on('state-changed', () => {
+                if (this.activeAttemptId === attemptId) finish(true);
+            });
+            const timer = setTimeout(() => finish(false), timeoutMs);
+            check = { attemptId, timer, unsubscribe, finish };
+            this.pendingStateChecks.add(check);
+            this.send('get-state');
+        });
     }
 
     hasCapability(capability: string): boolean {
@@ -327,34 +537,26 @@ class WebSocketService {
         this.listeners[type]?.forEach((handler) => handler(...args));
     }
 
-    private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-    private reconnectAttempts = 0;
-    private readonly MAX_RECONNECT_DELAY = 120000;
-
-    private startReconnect(): void {
-        if (this.reconnectTimeout || this.isExplicitlyClosed) return;
-        const delay = Math.min(Math.pow(2, this.reconnectAttempts) * 1000, this.MAX_RECONNECT_DELAY);
-        this.reconnectTimeout = setTimeout(() => {
-            this.reconnectTimeout = null;
-            this.reconnectAttempts++;
-            this.openSocket();
-        }, delay);
-    }
-
-    private stopReconnect(): void {
-        if (this.reconnectTimeout) {
-            clearTimeout(this.reconnectTimeout);
-            this.reconnectTimeout = null;
-        }
-        if (this.isConnected()) this.reconnectAttempts = 0;
-    }
-
-    private closeSocket(): void {
+    private closeSocket(attemptId?: number): void {
+        if (attemptId !== undefined && this.activeAttemptId !== attemptId) return;
+        const previousAttemptId = this.activeAttemptId;
         this.connectionGeneration++;
+        this.activeAttemptId = null;
+        this.cancelControlProbe();
         this.capabilities.clear();
         this.pendingPairing = null;
+        this.pendingInitialMessages.clear();
+        this.initialStateRequestedAttemptId = null;
+        this.hasFreshState = false;
+        this.isAuthenticated = false;
+        for (const check of this.pendingStateChecks) {
+            clearTimeout(check.timer);
+            check.unsubscribe();
+            check.finish(false);
+        }
+        this.pendingStateChecks.clear();
         if (Platform.OS !== 'web') {
-            PinnedWebSocket?.close();
+            if (previousAttemptId !== null) PinnedWebSocket?.close(previousAttemptId);
         } else if (this.ws) {
             this.ws.close();
             this.ws = null;
@@ -365,10 +567,58 @@ class WebSocketService {
     disconnect(): void {
         this.isExplicitlyClosed = true;
         this.isAuthenticated = false;
-        this.stopReconnect();
         this.closeSocket();
         this.emit('connection-status', 'disconnected', true);
     }
+
+    interrupt(): void {
+        this.isExplicitlyClosed = true;
+        this.closeSocket();
+        this.emit('connection-status', 'disconnected', false);
+    }
+}
+
+function normalizeFingerprint(value: string): string {
+    return value.replace(/:/g, '').toLowerCase();
+}
+
+function parsePairingCredentials(value: unknown): PairingCredentials | null {
+    let candidate: unknown = value;
+    if (typeof value === 'string') {
+        try {
+            candidate = JSON.parse(value);
+        } catch {
+            return null;
+        }
+    }
+    if (!candidate || typeof candidate !== 'object') return null;
+    const record = candidate as Record<string, unknown>;
+    if (typeof record.deviceId !== 'string' || record.deviceId.length === 0 ||
+        typeof record.token !== 'string' || record.token.length === 0 ||
+        typeof record.caFingerprint !== 'string' || !/^(?:[a-f\d]{2}:?){32}$/i.test(record.caFingerprint)) return null;
+    return { deviceId: record.deviceId, token: record.token, caFingerprint: record.caFingerprint };
+}
+
+function isUsableRemoteSnapshot(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const snapshot = value as Record<string, unknown>;
+    if (typeof snapshot.isPlaying !== 'boolean' ||
+        typeof snapshot.currentTime !== 'number' || !Number.isFinite(snapshot.currentTime) ||
+        typeof snapshot.duration !== 'number' || !Number.isFinite(snapshot.duration)) return false;
+    if (!snapshot.queue || typeof snapshot.queue !== 'object') return false;
+    const queue = snapshot.queue as Record<string, unknown>;
+    if (!Array.isArray(queue.items) || !Number.isInteger(queue.currentIndex)) return false;
+    const items = queue.items as unknown[];
+    if (items.some(item => !item || typeof item !== 'object' ||
+        !((item as Record<string, unknown>).track && typeof (item as Record<string, unknown>).track === 'object') ||
+        typeof ((item as Record<string, unknown>).track as Record<string, unknown>)?.id !== 'string')) return false;
+    if (items.length === 0) return queue.currentIndex === -1 && snapshot.currentTrack == null && !snapshot.isPlaying;
+    if ((queue.currentIndex as number) < -1 || (queue.currentIndex as number) >= items.length) return false;
+    if (snapshot.currentTrack == null) return queue.currentIndex === -1 && !snapshot.isPlaying;
+    if (typeof snapshot.currentTrack !== 'object') return false;
+    const currentTrackId = (snapshot.currentTrack as Record<string, unknown>).id;
+    if (typeof currentTrackId !== 'string' || !currentTrackId) return false;
+    return items.some(item => ((item as Record<string, unknown>).track as Record<string, unknown>).id === currentTrackId);
 }
 
 function isLanRemoteHost(host: string): boolean {

@@ -88,3 +88,4 @@ specs/
 .specify/
 .playwright-mcp/
 .codex-attachments/
+mobile/modules/remote-network/android/.gradle/
