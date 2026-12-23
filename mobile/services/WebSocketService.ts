@@ -602,9 +602,11 @@ function parsePairingCredentials(value: unknown): PairingCredentials | null {
 function isUsableRemoteSnapshot(value: unknown): boolean {
     if (!value || typeof value !== 'object') return false;
     const snapshot = value as Record<string, unknown>;
+    const finished = snapshot.currentTrack == null && snapshot.isPlaying === false;
     if (typeof snapshot.isPlaying !== 'boolean' ||
         typeof snapshot.currentTime !== 'number' || !Number.isFinite(snapshot.currentTime) ||
-        typeof snapshot.duration !== 'number' || !Number.isFinite(snapshot.duration)) return false;
+        ((!finished || snapshot.duration !== null) &&
+            (typeof snapshot.duration !== 'number' || !Number.isFinite(snapshot.duration)))) return false;
     if (!snapshot.queue || typeof snapshot.queue !== 'object') return false;
     const queue = snapshot.queue as Record<string, unknown>;
     if (!Array.isArray(queue.items) || !Number.isInteger(queue.currentIndex)) return false;

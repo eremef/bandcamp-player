@@ -1275,9 +1275,12 @@ export class PlayerService extends EventEmitter {
     updateTime(currentTime: number, duration: number): void {
         // If casting, ignore time updates from the renderer (local audio)
         // because the cast device is the source of truth for progress.
-        if (this.isCasting) return;
+        if (this.isCasting || !this.currentTrack) return;
 
-        this.internalUpdateTime(currentTime, duration);
+        this.internalUpdateTime(
+            Number.isFinite(currentTime) ? currentTime : this.currentTime,
+            Number.isFinite(duration) ? duration : this.duration,
+        );
     }
 
     private internalUpdateTime(currentTime: number, duration: number): void {

@@ -333,7 +333,8 @@ function normalizeUsableRemoteSnapshot(value: unknown): DesktopQueueSnapshot | n
     const snapshot = normalizeDesktopQueueSnapshot(raw);
     if (!snapshot || typeof raw.isPlaying !== 'boolean' ||
         typeof raw.currentTime !== 'number' || !Number.isFinite(raw.currentTime) ||
-        typeof raw.duration !== 'number' || !Number.isFinite(raw.duration)) return null;
+        ((raw.currentTrack != null || raw.isPlaying || raw.duration !== null) &&
+            (typeof raw.duration !== 'number' || !Number.isFinite(raw.duration)))) return null;
     if (snapshot.queue.items.length === 0 && (raw.currentTrack != null || raw.isPlaying)) return null;
     if (raw.currentTrack == null && raw.isPlaying) return null;
     return snapshot;

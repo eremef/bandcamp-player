@@ -154,6 +154,16 @@ describe('WebSocketService', () => {
         expect(state).toHaveBeenCalledWith(finishedState);
     });
 
+    it('connects to a finished desktop queue with an unavailable duration', async () => {
+        await connectUnsafe(8080, false);
+        const socket = (webSocketService as any).ws as MockWebSocket;
+        socket.onmessage({ data: JSON.stringify({ type: 'state-changed', payload: {
+            ...emptyState(), duration: null,
+            queue: { items: [{ id: 'item-1', track: { id: 'track-1' } }], currentIndex: 1 },
+        } }) });
+        expect(webSocketService.isConnected()).toBe(true);
+    });
+
     it('buffers capabilities until a usable playback and queue snapshot arrives', async () => {
         const events: string[] = [];
         webSocketService.on('capabilities', () => events.push('capabilities'));
