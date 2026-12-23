@@ -1066,6 +1066,7 @@ export const useStore = create<AppState>((set, get) => ({
         // - remote→standalone: clear remote track to prevent progress bleed
         const { mobilePlayerService } = require('../services/MobilePlayerService');
         mobilePlayerService.prepareForModeChange();
+        if (mode === 'standalone') set({ mode });
         await TrackPlayer.pause();
         await TrackPlayer.clear();
 
@@ -3785,6 +3786,7 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
             } finally {
                 isRemoteTrackLoading = false;
             }
+            if (useStore.getState().mode !== 'remote') return;
             const { currentTrack, currentTime, hostIp, mode, queue } = useStore.getState();
             if (mode === 'remote' && currentTrack?.id === payload.currentTrack?.id &&
                 Math.abs(TrackPlayer.getProgress().position - currentTime) > 2) {
@@ -3793,6 +3795,7 @@ webSocketService.on('state-changed', async (payload: Partial<PlayerState>) => {
             }
         }
 
+        if (useStore.getState().mode !== 'remote') return;
         const { isPlaying } = useStore.getState();
         if (isPlaying) {
             const playbackState = TrackPlayer.getPlaybackState();

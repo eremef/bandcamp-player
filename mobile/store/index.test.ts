@@ -796,6 +796,21 @@ describe('Mobile useStore', () => {
         expect(mobilePlayerService.prepareForModeChange).toHaveBeenCalled();
     });
 
+    it('does not send a desktop pause when a native pause event arrives during a switch to standalone', async () => {
+        (webSocketService.isConnected as jest.Mock).mockReturnValue(true);
+        (TrackPlayer.pause as jest.Mock).mockImplementationOnce(async () => {
+            useStore.getState().pause();
+        });
+        useStore.setState({ mode: 'remote', connectionStatus: 'connected', isPlaying: true });
+
+        await act(async () => {
+            await useStore.getState().setMode('standalone');
+        });
+
+        expect(webSocketService.send).not.toHaveBeenCalledWith('pause');
+        expect(useStore.getState().mode).toBe('standalone');
+    });
+
     it('should not apply a stale standalone restore after switching to remote mode', async () => {
         let resolveQueue!: (value: string) => void;
         const delayedQueue = new Promise<string>(resolve => {
