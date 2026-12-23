@@ -14,11 +14,11 @@ function createTabLabel(label: string) {
         return <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.85}
-            style={{ color, fontSize: 11, lineHeight: 13, textAlign: 'center', width: '125%' }}
+            minimumFontScale={0.9}
+            style={{ color, fontSize: 11, lineHeight: 11, textAlign: 'center', width: '125%', bottom: 0 }}
         >
             {label}
-        </Text>;
+        </Text>
     };
 }
 
@@ -50,8 +50,7 @@ export default function TabLayout() {
                         borderTopColor: colors.border,
                         height: 60 + (Platform.OS === 'android' ? insets.bottom : 0),
                         paddingBottom: 8 + (Platform.OS === 'android' ? insets.bottom : 0),
-                        paddingTop: 8,
-                    },
+                        paddingTop: 8                    },
                     tabBarActiveTintColor: colors.accent,
                     tabBarInactiveTintColor: colors.textSecondary,
                 }}

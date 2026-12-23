@@ -945,7 +945,6 @@ export const useStore = create<AppState>((set, get) => ({
             isPlaying: false,
             userIntendedPause: true,
             skipAutoLogin: false,
-            theme: settings.theme || 'system',
             scrobblingEnabled: settings.scrobblingEnabled !== false,
             includeWishlistInCollection: settings.includeWishlistInCollection === true,
             collectionSortKey: settings.collection_sort_key || 'default',
@@ -1273,7 +1272,6 @@ export const useStore = create<AppState>((set, get) => ({
 
         // Restore settings
         set({
-            theme: settings.theme || 'system',
             scrobblingEnabled: settings.scrobblingEnabled !== false,
             includeWishlistInCollection: settings.includeWishlistInCollection === true,
             collectionSortKey: settings.collection_sort_key || 'default',
