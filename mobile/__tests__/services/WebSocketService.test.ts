@@ -158,13 +158,14 @@ describe('WebSocketService', () => {
         const events: string[] = [];
         webSocketService.on('capabilities', () => events.push('capabilities'));
         webSocketService.on('state-changed', () => events.push('state'));
+        webSocketService.on('connection-status', (status: string) => { if (status === 'connected') events.push(status); });
         await connectUnsafe(8080, false);
         const socket = (webSocketService as any).ws as MockWebSocket;
 
         socket.onmessage({ data: JSON.stringify({ type: 'capabilities', payload: { capabilities: ['queue-handoff-v1'] } }) });
         expect(events).toEqual([]);
         socket.onmessage({ data: JSON.stringify({ type: 'state-changed', payload: emptyState() }) });
-        expect(events).toEqual(['capabilities', 'state']);
+        expect(events).toEqual(['state', 'connected', 'capabilities']);
     });
 
     it('can confirm a live desktop snapshot after the app returns to the foreground', async () => {
@@ -430,7 +431,7 @@ describe('WebSocketService', () => {
         await saving.catch(() => undefined);
         await flushPromises();
         if (outcome === 'saved') {
-            expect(events).toEqual(['connecting', 'connecting', 'capabilities', 'state-changed', 'connected', 'queue-handoff-status']);
+            expect(events).toEqual(['connecting', 'connecting', 'state-changed', 'connected', 'capabilities', 'queue-handoff-status']);
             expect(webSocketService.isConnected()).toBe(true);
         } else {
             expect(statusSpy).not.toHaveBeenCalledWith('connected');

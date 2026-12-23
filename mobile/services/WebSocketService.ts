@@ -283,10 +283,6 @@ class WebSocketService {
                 if (!this.hasFreshState) {
                     this.hasFreshState = true;
                     this.initialStateRequestedAttemptId = null;
-                    for (const initialType of ['capabilities', 'queue-handoff-status']) {
-                        if (this.pendingInitialMessages.has(initialType)) this.emit(initialType, this.pendingInitialMessages.get(initialType));
-                    }
-                    this.pendingInitialMessages.clear();
                     this.emit('state-changed', payload);
                     this.emit('connection-ready', {
                         host: this.host,
@@ -295,6 +291,10 @@ class WebSocketService {
                         generation: this.connectionGeneration,
                     });
                     this.emit('connection-status', 'connected');
+                    for (const initialType of ['capabilities', 'queue-handoff-status']) {
+                        if (this.pendingInitialMessages.has(initialType)) this.emit(initialType, this.pendingInitialMessages.get(initialType));
+                    }
+                    this.pendingInitialMessages.clear();
                     return;
                 }
                 this.emit('state-changed', payload);
