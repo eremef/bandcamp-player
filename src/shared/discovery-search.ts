@@ -36,10 +36,10 @@ export interface DiscoveryAllSearchResult {
 }
 
 const BANDCAMP_ALBUM_SEARCH_ENDPOINT = 'https://bandcamp.com/api/bcsearch_public_api/1/autocomplete_elastic';
-const MAX_SEARCH_QUERY_LENGTH = 200;
-const MAX_ALBUM_SEARCH_RESULTS = 20;
-const MAX_CATALOG_SEARCH_RESULTS = 20;
-const MAX_ALL_SEARCH_RESULTS = 50;
+const MAX_SEARCH_QUERY_LENGTH = 250;
+const MAX_ALBUM_SEARCH_RESULTS = 100;
+const MAX_CATALOG_SEARCH_RESULTS = 100;
+const MAX_ALL_SEARCH_RESULTS = 100;
 
 async function fetchBandcampSearchBody(searchText: string, searchFilter: '' | 'a' | 'b' | 't', searchKind: 'album' | 'catalog', signal?: AbortSignal): Promise<unknown> {
     const controller = new AbortController();
