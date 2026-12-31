@@ -1,0 +1,36 @@
+version: 2
+updates:
+    - package-ecosystem: npm
+      directory: /
+      schedule:
+          interval: weekly
+      groups:
+          production-security-updates:
+              applies-to: security-updates
+              dependency-type: production
+              update-types:
+                  - version-update:semver-patch
+                  - version-update:semver-minor
+          development-security-updates:
+              applies-to: security-updates
+              dependency-type: development
+              update-types:
+                  - version-update:semver-patch
+                  - version-update:semver-minor
+    - package-ecosystem: npm
+      directory: /mobile
+      schedule:
+          interval: weekly
+      groups:
+          production-security-updates:
+              applies-to: security-updates
+              dependency-type: production
+              update-types:
+                  - version-update:semver-patch
+                  - version-update:semver-minor
+          development-security-updates:
+              applies-to: security-updates
+              dependency-type: development
+              update-types:
+                  - version-update:semver-patch
+                  - version-update:semver-minor
