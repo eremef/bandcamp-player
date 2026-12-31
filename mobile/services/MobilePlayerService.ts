@@ -1126,7 +1126,6 @@ class MobilePlayerService {
                                 if (trackIdx > 0) {
                                     urlObj.pathname = urlObj.pathname.substring(trackIdx);
                                     finalUrlToFetch = urlObj.href;
-                                    console.log(`[MobilePlayer] Un-mangled track URL to: ${finalUrlToFetch}`);
                                 }
                             } catch {
                                 // Ignore invalid URL errors
@@ -1143,7 +1142,6 @@ class MobilePlayerService {
 
                             if (foundTrack && foundTrack.streamUrl) {
                                 streamUrl = foundTrack.streamUrl;
-                                console.log(`[MobilePlayer] Found stream URL: ${streamUrl}`);
                             } else if (albumDetails.tracks.length === 1) {
                                 // Single track fallback
                                 streamUrl = albumDetails.tracks[0].streamUrl;
@@ -1177,7 +1175,6 @@ class MobilePlayerService {
                 }
             }
 
-            console.log(`[MobilePlayer] Final stream URL: ${streamUrl}`);
 
             const nativeQueue = await Promise.all(queueItems.map(async (qTrack, idx) => {
                 let itemUrl = '';

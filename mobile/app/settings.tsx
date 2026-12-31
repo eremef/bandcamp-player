@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -8,12 +8,16 @@ import { Theme } from '@shared/types';
 import { useStore } from '../store';
 import { Switch, ScrollView } from 'react-native';
 import { remoteConfigService } from '@shared/remote-config.service';
+import { remoteRecoveryService } from '../services/remote-recovery';
 
 export default function SettingsScreen() {
     const router = useRouter();
     const colors = useTheme();
     const {
         mode,
+        hostIp,
+        desktopSocketConnected,
+        disconnectRemote,
         isSimulationMode,
         toggleSimulationMode,
         lastfmState,
@@ -54,6 +58,11 @@ export default function SettingsScreen() {
         'disabled': 'Disabled',
     };
     const [isRefreshingConfig, setIsRefreshingConfig] = useState(false);
+    const [recoverySnapshot, setRecoverySnapshot] = useState(() => remoteRecoveryService.getSnapshot());
+
+    useEffect(() => remoteRecoveryService.subscribe(() => {
+        setRecoverySnapshot(remoteRecoveryService.getSnapshot());
+    }), []);
 
     const lastfmDescription = (() => {
         if (lastfmState.sessionStatus === 'reconnect-required') return 'Reconnect required';
@@ -119,6 +128,51 @@ export default function SettingsScreen() {
                 </TouchableOpacity>
             </View>
             <ScrollView style={styles.content}>
+                <View style={styles.section}>
+                    <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Remote desktop</Text>
+                    <View style={[styles.settingItem, { borderBottomColor: colors.border || '#333' }]}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[styles.settingTitle, { color: colors.text }]}>
+                                {recoverySnapshot.targetHost || hostIp
+                                    ? desktopSocketConnected
+                                        ? `Connected to ${recoverySnapshot.targetHost || hostIp}`
+                                        : `Target desktop ${recoverySnapshot.targetHost || hostIp}`
+                                    : recoverySnapshot.status === 'stopped'
+                                        ? 'Remote recovery is stopped'
+                                        : 'No desktop selected'}
+                            </Text>
+                            <Text accessibilityLiveRegion="polite" style={[styles.settingDescription, { color: colors.textSecondary }]}>
+                                {recoverySnapshot.status === 'stopped'
+                                    ? `Remote recovery is stopped. ${recoverySnapshot.message}`
+                                    : recoverySnapshot.message || 'Remote recovery is idle.'}
+                            </Text>
+                            <Text style={[styles.settingDescription, { color: colors.textSecondary, marginTop: 6 }]}>
+                                Secure Mode advertises a local LAN service to help find this desktop after its address changes. Older desktop versions may need the saved address. Recovery runs only while the phone operating system permits it; background retries are not guaranteed. Unencrypted recovery requires the original Wi-Fi name and network range.
+                            </Text>
+                        </View>
+                    </View>
+                    <View style={styles.remoteRecoveryActions}>
+                        <TouchableOpacity
+                            onPress={() => router.replace('/')}
+                            accessibilityRole="button"
+                            accessibilityLabel="Connect to a desktop manually"
+                        >
+                            <Text style={[styles.remoteRecoveryAction, { color: colors.accent }]}>Connect manually</Text>
+                        </TouchableOpacity>
+                        {recoverySnapshot.stopPersistenceNeedsRepair && (
+                            <TouchableOpacity
+                                onPress={() => void remoteRecoveryService.retryStopPersistence()}
+                                accessibilityRole="button"
+                                accessibilityLabel="Retry saving remote disconnect"
+                            >
+                                <Text style={[styles.remoteRecoveryAction, { color: colors.accent }]}>Retry saving Disconnect</Text>
+                            </TouchableOpacity>
+                        )}
+                        <TouchableOpacity onPress={() => void disconnectRemote()} accessibilityRole="button" accessibilityLabel="Disconnect remote desktop">
+                            <Text style={[styles.remoteRecoveryAction, { color: '#ff4444' }]}>Disconnect</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
                 <View style={styles.section}>
                     <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Appearance</Text>
                     {renderThemeOption('system', 'System', 'Follow device settings', Monitor)}
@@ -555,6 +609,19 @@ const styles = StyleSheet.create({
     settingDescription: {
         fontSize: 12,
         marginTop: 2,
+    },
+    remoteRecoveryActions: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: 24,
+        rowGap: 4,
+        paddingTop: 8,
+    },
+    remoteRecoveryAction: {
+        minHeight: 44,
+        textAlignVertical: 'center',
+        fontWeight: '600',
     },
     refreshButton: {
         padding: 10,

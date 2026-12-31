@@ -28,6 +28,7 @@ jest.mock('../../services/WebSocketService', () => ({
     webSocketService: {
         on: jest.fn(() => jest.fn()),
         isConnected: jest.fn(() => false),
+        interrupt: jest.fn(),
     },
 }));
 

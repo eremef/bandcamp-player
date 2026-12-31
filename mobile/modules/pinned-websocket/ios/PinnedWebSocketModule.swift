@@ -1,6 +1,7 @@
 import CommonCrypto
 import ExpoModulesCore
 import Foundation
+import Network
 import Security
 
 private final class PinnedWebSocketDelegate: NSObject, URLSessionDelegate, URLSessionWebSocketDelegate {
@@ -25,10 +26,19 @@ private final class PinnedWebSocketDelegate: NSObject, URLSessionDelegate, URLSe
         }
 
         guard let certificates = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let pinnedAuthority = certificates.last,
-              fingerprint(of: pinnedAuthority) == expectedFingerprint,
-              SecTrustSetAnchorCertificates(trust, [pinnedAuthority] as CFArray) == errSecSuccess,
+              let pinnedAuthority = certificates.last else {
+            emit?("onError", ["message": "The desktop certificate could not be verified", "kind": "trust-failure"])
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        guard fingerprint(of: pinnedAuthority) == expectedFingerprint else {
+            emit?("onError", ["message": "The desktop certificate does not match the paired host", "kind": "trust-mismatch"])
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        guard SecTrustSetAnchorCertificates(trust, [pinnedAuthority] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else {
+            emit?("onError", ["message": "The paired desktop certificate could not be validated", "kind": "trust-failure"])
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -37,6 +47,7 @@ private final class PinnedWebSocketDelegate: NSObject, URLSessionDelegate, URLSe
         if SecTrustEvaluateWithError(trust, &trustError) {
             completionHandler(.useCredential, URLCredential(trust: trust))
         } else {
+            emit?("onError", ["message": "The paired desktop certificate failed validation", "kind": "trust-failure"])
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
@@ -64,16 +75,40 @@ public final class PinnedWebSocketModule: Module {
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var socketDelegate: PinnedWebSocketDelegate?
+    private let attemptLock = NSLock()
+    private var activeAttemptId: Int?
+    private var latestAttemptId = 0
+    private let routeMonitor = NWPathMonitor()
+    private let routeQueue = DispatchQueue(label: "xyz.eremef.pinnedwebsocket.route")
+    private var currentPath: NWPath?
 
     public func definition() -> ModuleDefinition {
         Name("PinnedWebSocket")
         Events("onOpen", "onMessage", "onClose", "onError")
 
-        AsyncFunction("connect") { (urlString: String, caFingerprint: String?) throws -> Bool in
-            self.closeSocket()
+        AsyncFunction("connect") { (urlString: String, caFingerprint: String?, attemptId: Int, networkId: String?, recovery: Bool) throws -> Bool in
+            self.attemptLock.lock()
+            guard attemptId > self.latestAttemptId else {
+                self.attemptLock.unlock()
+                return false
+            }
+            self.latestAttemptId = attemptId
+            self.activeAttemptId = attemptId
+            let previousSocket = self.socket
+            let previousSession = self.session
+            self.socket = nil
+            self.session = nil
+            self.socketDelegate = nil
+            self.attemptLock.unlock()
+            previousSocket?.cancel(with: .goingAway, reason: nil)
+            previousSession?.invalidateAndCancel()
+
             guard let url = URL(string: urlString),
                   ["ws", "wss"].contains(url.scheme?.lowercased() ?? "") else {
                 throw NSError(domain: "PinnedWebSocket", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsupported remote URL"])
+            }
+            if recovery {
+                guard let networkId, self.isCurrentWifiRoute(networkId) else { return false }
             }
             if url.scheme?.lowercased() == "wss" && caFingerprint == nil {
                 throw NSError(domain: "PinnedWebSocket", code: 2, userInfo: [NSLocalizedDescriptionKey: "A pinned desktop certificate is required for safe connections"])
@@ -81,55 +116,107 @@ public final class PinnedWebSocketModule: Module {
 
             let delegate = PinnedWebSocketDelegate(expectedFingerprint: url.scheme?.lowercased() == "wss" ? caFingerprint : nil)
             delegate.emit = { [weak self, weak delegate] event, payload in
-                guard let self, let delegate, self.socketDelegate === delegate else { return }
-                self.sendEvent(event, payload)
+                guard let self, let delegate, self.socketDelegate === delegate, self.isActive(attemptId) else { return }
+                var eventPayload = payload
+                eventPayload["attemptId"] = attemptId
+                self.sendEvent(event, eventPayload)
             }
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+            let configuration = URLSessionConfiguration.default
+            configuration.allowsCellularAccess = !recovery
+            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
             let task = session.webSocketTask(with: url)
+            self.attemptLock.lock()
+            guard self.activeAttemptId == attemptId else {
+                self.attemptLock.unlock()
+                session.invalidateAndCancel()
+                return false
+            }
             self.socketDelegate = delegate
             self.session = session
             self.socket = task
+            self.attemptLock.unlock()
+            if recovery {
+                guard let networkId, self.isCurrentWifiRoute(networkId), self.isActive(attemptId) else {
+                    self.closeSocket(attemptId: attemptId)
+                    return false
+                }
+            }
             task.resume()
-            self.receiveNext(task)
+            self.receiveNext(task, attemptId: attemptId)
             return true
         }
 
-        Function("send") { (data: String) -> Bool in
-            guard let socket = self.socket else { return false }
+        Function("send") { (data: String, attemptId: Int) -> Bool in
+            guard self.isActive(attemptId), let socket = self.socket else { return false }
             socket.send(.string(data)) { [weak self] error in
-                if let error {
-                    self?.sendEvent("onError", ["message": error.localizedDescription])
+                if error != nil, let self, self.isActive(attemptId) {
+                    self.sendEvent("onError", ["attemptId": attemptId, "message": "Remote connection failed.", "kind": "transport"])
                 }
             }
             return true
         }
 
-        Function("close") {
+        Function("close") { (attemptId: Int) in
+            self.closeSocket(attemptId: attemptId)
+        }
+
+        OnCreate {
+            self.routeMonitor.pathUpdateHandler = { [weak self] path in
+                self?.currentPath = path
+            }
+            self.routeMonitor.start(queue: self.routeQueue)
+        }
+
+        OnDestroy {
             self.closeSocket()
+            self.routeMonitor.cancel()
         }
     }
 
-    private func receiveNext(_ task: URLSessionWebSocketTask) {
+    private func receiveNext(_ task: URLSessionWebSocketTask, attemptId: Int) {
         task.receive { [weak self] result in
-            guard let self, self.socket === task else { return }
+            guard let self, self.isActive(attemptId), self.socket === task else { return }
             switch result {
             case .success(let message):
                 if case .string(let text) = message {
-                    self.sendEvent("onMessage", ["data": text])
+                    self.sendEvent("onMessage", ["attemptId": attemptId, "data": text])
                 }
-                self.receiveNext(task)
+                self.receiveNext(task, attemptId: attemptId)
             case .failure(let error):
-                self.sendEvent("onError", ["message": error.localizedDescription])
-                self.sendEvent("onClose", ["code": 1006, "reason": "Connection failed"])
+                let kind = (error as NSError).domain == NSURLErrorDomain ? "transport" : "trust-failure"
+                self.sendEvent("onError", ["attemptId": attemptId, "message": "Remote connection failed.", "kind": kind])
+                self.sendEvent("onClose", ["attemptId": attemptId, "code": 1006, "reason": "Connection failed"])
             }
         }
     }
 
-    private func closeSocket() {
-        socket?.cancel(with: .normalClosure, reason: nil)
+    private func closeSocket(attemptId: Int? = nil) {
+        attemptLock.lock()
+        if let attemptId, activeAttemptId != attemptId {
+            attemptLock.unlock()
+            return
+        }
+        activeAttemptId = nil
+        let currentSocket = socket
+        let currentSession = session
         socket = nil
-        session?.invalidateAndCancel()
         session = nil
         socketDelegate = nil
+        attemptLock.unlock()
+        currentSocket?.cancel(with: .normalClosure, reason: nil)
+        currentSession?.invalidateAndCancel()
+    }
+
+    private func isActive(_ attemptId: Int) -> Bool {
+        attemptLock.lock()
+        defer { attemptLock.unlock() }
+        return activeAttemptId == attemptId
+    }
+
+    private func isCurrentWifiRoute(_ expectedNetworkId: String) -> Bool {
+        let path = currentPath ?? routeMonitor.currentPath
+        let wifiInterfaces = path.availableInterfaces.filter { $0.type == .wifi }
+        return path.status == .satisfied && path.usesInterfaceType(.wifi) &&
+            wifiInterfaces.count == 1 && wifiInterfaces.first?.name == expectedNetworkId
     }
 }

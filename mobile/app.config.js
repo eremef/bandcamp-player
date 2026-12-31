@@ -2,7 +2,7 @@ module.exports = {
   expo: {
     name: 'Beta Player',
     slug: 'bandcamp-remote',
-    version: '1.8.53',
+    version: '1.8.54-alpha.5',
     orientation: 'portrait',
     icon: './assets/icon.png',
     scheme: 'beta-app',
@@ -23,14 +23,22 @@ module.exports = {
       bundleIdentifier: 'xyz.eremef.beta',
       infoPlist: {
         UIBackgroundModes: ['audio'],
+        NSLocalNetworkUsageDescription: 'Beta Player uses your local network to reconnect to your paired desktop.',
+        NSBonjourServices: ['_beta-remote._tcp'],
+        NSLocationWhenInUseUsageDescription: 'Allow Wi-Fi name access to safely limit automatic reconnection in unencrypted mode.',
+      },
+      entitlements: {
+        'com.apple.developer.networking.wifi-info': true,
       },
     },
     android: {
-      versionCode: 18530,
+      versionCode: 18540,
       package: 'xyz.eremef.beta',
       permissions: [
         'INTERNET',
         'ACCESS_NETWORK_STATE',
+        'ACCESS_WIFI_STATE',
+        'ACCESS_FINE_LOCATION',
         'POST_NOTIFICATIONS',
         'FOREGROUND_SERVICE',
         'FOREGROUND_SERVICE_MEDIA_PLAYBACK',

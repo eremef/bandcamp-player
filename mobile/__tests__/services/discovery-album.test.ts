@@ -11,7 +11,10 @@ const connected = jest.spyOn(webSocketService, 'isConnected');
 const supports = jest.spyOn(webSocketService, 'hasCapability');
 const generation = jest.spyOn(webSocketService, 'getConnectionGeneration');
 const dispatch = (type: string, payload: unknown) => {
-    (webSocketService as unknown as { handleRawMessage: (raw: string) => void }).handleRawMessage(JSON.stringify({ type, payload }));
+    (webSocketService as unknown as { handleRawMessage: (raw: string, attemptId: number) => void }).handleRawMessage(
+        JSON.stringify({ type, payload }),
+        (webSocketService as any).activeAttemptId,
+    );
 };
 const successfulDiscoveryTestAlbumReply = discoveryTestAlbumReply as Extract<DiscoveryAlbumReply, { status: 'ok' }>;
 
@@ -31,6 +34,7 @@ describe('DiscoveryAlbumService paired handoff', () => {
         connected.mockReturnValue(true);
         supports.mockImplementation((capability) => capability === DISCOVERY_ALBUM_CAPABILITY);
         generation.mockReturnValue(7);
+        (webSocketService as any).activeAttemptId = 7;
     });
 
     it('sends a fresh correlated detail request and accepts only its canonical reply', async () => {

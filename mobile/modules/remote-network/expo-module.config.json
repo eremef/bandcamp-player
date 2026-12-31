@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "android": {
+    "modules": ["xyz.eremef.remotenetwork.RemoteNetworkModule"]
+  },
+  "apple": {
+    "modules": ["RemoteNetworkModule"]
+  }
+}

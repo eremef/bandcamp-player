@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { constants } from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
 import { RemoteTlsService } from './remote-tls.service';
 
 const state = vi.hoisted(() => ({
@@ -180,5 +181,19 @@ describe('RemoteTlsService identity storage', () => {
         expect(state.files.has(encryptedPath)).toBe(true);
         expect(state.files.has(privatePath)).toBe(false);
         expect(state.encryptedWrites).toBe(1);
+    });
+
+    it('refreshes address coverage while preserving the original pairing authority', async () => {
+        const tlsService = new RemoteTlsService();
+        const original = await tlsService.getMaterial(['192.168.1.10']);
+        const refreshed = await tlsService.getMaterial(['192.168.1.11']);
+        const leafCertificate = refreshed.cert.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/)?.[0];
+
+        expect(refreshed.caFingerprint).toBe(original.caFingerprint);
+        expect(refreshed.caCertificate).toBe(original.caCertificate);
+        expect(refreshed.cert).not.toBe(original.cert);
+        expect(leafCertificate).toBeDefined();
+        expect(new crypto.X509Certificate(leafCertificate!).subjectAltName).toContain('IP Address:192.168.1.11');
+        expect(new crypto.X509Certificate(leafCertificate!).subjectAltName).not.toContain('IP Address:192.168.1.10');
     });
 });

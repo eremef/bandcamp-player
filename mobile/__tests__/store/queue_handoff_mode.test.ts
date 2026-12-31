@@ -95,7 +95,15 @@ const desktopQueueState = {
         }],
         currentIndex: 0,
     },
-    currentTrack: { id: 'desktop-track' },
+    currentTrack: {
+        id: 'desktop-track',
+        title: 'Desktop track',
+        artist: 'Desktop artist',
+        album: 'Desktop album',
+        artworkUrl: '',
+        bandcampUrl: '',
+    },
+    isPlaying: true,
     currentTime: 12,
     duration: 180,
 };
@@ -128,6 +136,18 @@ describe('queue handoff capability across mode changes', () => {
         jest.clearAllTimers();
         delete (globalThis as any).requestIdleCallback;
         jest.useRealTimers();
+    });
+
+    it('preserves the selected theme when switching between modes', async () => {
+        socket.setConnected(true);
+        await useStore.getState().setTheme('dark');
+
+        await useStore.getState().setMode('remote');
+        expect(useStore.getState().theme).toBe('dark');
+
+        await useStore.getState().setMode('standalone');
+        expect(useStore.getState().theme).toBe('dark');
+        expect(await AsyncStorage.getItem('app_theme')).toBe('dark');
     });
 
     it('keeps both handoff capabilities through repeated switches and refreshes desktop queue state on return', async () => {

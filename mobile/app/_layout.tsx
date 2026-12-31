@@ -10,6 +10,7 @@ import { registerBackgroundSync } from '../services/BackgroundSyncService';
 import { SilentRefreshHandler } from '../components/SilentRefreshHandler';
 import { FloatingPlayer } from '../components/FloatingPlayer';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { remoteRecoveryService } from '../services/remote-recovery';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -27,6 +28,18 @@ export default function RootLayout() {
 
     // Listen for hardware volume button presses
     useVolumeButtons();
+
+    useEffect(() => {
+        remoteRecoveryService.start((ip, options) => useStore.getState().connect(ip, options));
+        const playbackSubscription = useStore.subscribe(state => {
+            remoteRecoveryService.updatePlayback(state.mode, state.isPlaying);
+        });
+        remoteRecoveryService.updatePlayback(useStore.getState().mode, useStore.getState().isPlaying);
+        return () => {
+            playbackSubscription();
+            remoteRecoveryService.stop();
+        };
+    }, []);
 
     useEffect(() => {
         const init = async () => {
@@ -64,9 +77,9 @@ export default function RootLayout() {
                 const state = useStore.getState();
                 const { mobileScrobblerService } = require('../services/MobileScrobblerService');
                 void mobileScrobblerService.handleAppForeground();
-                const canAccess =
-                    ((state.mode === 'remote' || state.mode === 'standalone') && state.connectionStatus === 'connected') &&
-                    (state.mode === 'remote' || (state.mode === 'standalone' && state.auth.isAuthenticated));
+                const canAccess = state.mode === 'remote'
+                    ? state.connectionStatus === 'connected'
+                    : state.auth.isAuthenticated;
 
                 const isRoot = segments.length === 0 || segments[0] === 'index';
                 if (canAccess && isRoot && state.currentTrack) {
@@ -87,9 +100,7 @@ export default function RootLayout() {
         const isLoginScreen = segments.length === 0 || segments[0] === 'index';
         const isAuthScreen = segments[0] === 'bandcamp_login';
 
-        const canAccessApp =
-            ((mode === 'remote' || mode === 'standalone') && connectionStatus === 'connected') &&
-            (mode === 'remote' || (mode === 'standalone' && auth.isAuthenticated));
+        const canAccessApp = mode === 'remote' ? connectionStatus === 'connected' : auth.isAuthenticated;
 
         let targetPath: string | null = null;
 

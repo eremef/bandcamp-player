@@ -1,0 +1,14 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'xyz.eremef.remotenetwork'
+version = '1.0.0'
+
+android {
+    namespace 'xyz.eremef.remotenetwork'
+}
+
+dependencies {
+    implementation 'com.facebook.react:react-android'
+    testImplementation 'junit:junit:4.13.2'
+}

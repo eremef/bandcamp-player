@@ -548,6 +548,13 @@ describe("PlayerService", () => {
       expect(playerService.getState().currentTime).toBe(50);
     });
 
+    it("keeps finished playback timing when a late renderer update arrives", async () => {
+      await playerService.play(mockTrack, true);
+      await playerService.next();
+      playerService.updateTime(42, Number.NaN);
+      expect(playerService.getState()).toMatchObject({ currentTrack: null, currentTime: 0, duration: 0, isPlaying: false });
+    });
+
     it("should not update local time from renderer if casting", () => {
       playerService.play(mockTrack);
       mockCastService.emit("status-changed", { status: "connected" });
