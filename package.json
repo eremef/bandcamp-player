@@ -99,7 +99,7 @@
     "lockfile-lint": "^5.0.0",
     "playwright": "^1.62.0",
     "png-to-ico": "^3.0.1",
-    "rimraf": "^6.1.4",
+    "rimraf": "^6.1.7",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.58.0",
     "vite": "^8.4.4",
