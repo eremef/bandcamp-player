@@ -24,10 +24,19 @@ function createSharedLink() {
     }
 }
 
-if (!fs.existsSync(linkPath)) {
-    createSharedLink();
-} else {
-    const stats = fs.lstatSync(linkPath);
+let stats;
+try {
+    stats = fs.lstatSync(linkPath);
+} catch (error) {
+    if (error.code === 'ENOENT') {
+        createSharedLink();
+    } else {
+        console.error('Failed to inspect shared-source link:', error.message);
+        process.exitCode = 1;
+    }
+}
+
+if (stats) {
     if (!stats.isSymbolicLink()) {
         console.log('mobile/src already exists as a directory; leaving it in place.');
     } else {

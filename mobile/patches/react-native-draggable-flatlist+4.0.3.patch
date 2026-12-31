@@ -20,8 +20,9 @@ index 7c88afc..eddad74 100644
        reset();
      });
    }
-@@ -245,5 +245,5 @@ function DraggableFlatListInner<T>(props: DraggableFlatListProps<T>) {
-         });
+@@ -245,6 +245,6 @@ function DraggableFlatListInner<T>(props: DraggableFlatListProps<T>) {
+           });
+         }
        }
      },
 -    [isTouchActiveNative, onDragEnd, onRelease]
@@ -44,7 +45,7 @@ index 1111111..2222222 100644
  import {
    useAnimatedReaction,
    useDerivedValue,
-@@ -80,4 +81,4 @@ function useSetupAnimatedValues() {
+@@ -80,5 +81,5 @@ function useSetupAnimatedValues() {
          outerScrollInit.value = outerScrollOffset.value;
        }
      },
