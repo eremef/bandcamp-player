@@ -254,7 +254,7 @@ export default function DiscoverScreen() {
     const buttonTextStyle = { color: colors.text, fontSize: 13, fontWeight: '600' as const };
 
     return (
-        <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
+        <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom }}>
             <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
                     <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => router.back()} hitSlop={8}>

@@ -110,6 +110,9 @@ module.exports = {
       'expo-sharing',
     ],
     extra: {
+      router: {
+        root: 'app',
+      },
       eas: {
         projectId: 'aee46402-b7b7-4afc-819b-2d1c7b77d2e2',
       },
