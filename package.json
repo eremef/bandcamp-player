@@ -96,7 +96,7 @@
     "happy-dom": "^21.0.4",
     "jimp": "^1.6.0",
     "js-yaml": "^4.3.3",
-    "lockfile-lint": "^5.0.0",
+    "lockfile-lint": "^5.1.2",
     "playwright": "^1.62.0",
     "png-to-ico": "^3.0.1",
     "rimraf": "^6.1.7",
