@@ -102,7 +102,7 @@
     "metro-config": "~0.84.6",
     "patch-package": "^8.0.1",
     "react-test-renderer": "19.3.1",
-    "typescript": "~6.0.3"
+    "typescript": "~7.1.2"
   },
   "overrides": {
     "shell-quote": "1.12.0",
