@@ -43,7 +43,7 @@
     "electron-store": "^12.0.0",
     "electron-updater": "^6.8.11",
     "js-sha256": "^1.1.0",
-    "lucide": "^1.47.0",
+    "lucide": "^1.96.0",
     "lucide-react": "^1.96.0",
     "node-fetch": "^3.3.2",
     "qrcode.react": "^4.2.0",
