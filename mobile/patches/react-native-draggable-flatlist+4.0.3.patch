@@ -1,5 +1,64 @@
+diff --git a/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx b/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx
+index e441fdc..5d21b18 100644
+--- a/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx
++++ b/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx
+@@ -1,5 +1,5 @@
+ import React from "react";
+-import { StyleSheet } from "react-native";
++import { Platform, StyleSheet } from "react-native";
+ import Animated, {
+   interpolate,
+   useAnimatedStyle,
+@@ -25,7 +25,7 @@ export const ScaleDecorator = ({ activeScale = 1.1, children }: ScaleProps) => {
+     return {
+       transform: [{ scaleX: scale }, { scaleY: scale }],
+     };
+-  }, [isActive]);
++  }, Platform.OS === "web" ? [isActive] : undefined);
+
+   return (
+     <Animated.View style={[style, horizontal && styles.horizontal]}>
+@@ -60,7 +60,7 @@ export const ShadowDecorator = ({
+       shadowColor: isActive ? color : "transparent",
+       shadowOpacity: isActive ? shadowOpacity : 0,
+     };
+-  }, [isActive, onActiveAnim]);
++  }, Platform.OS === "web" ? [isActive, onActiveAnim] : undefined);
+
+   return (
+     <Animated.View style={[style, horizontal && styles.horizontal]}>
+@@ -85,7 +85,7 @@ export const OpacityDecorator = ({
+     return {
+       opacity: isActive ? opacity : 1,
+     };
+-  }, [isActive]);
++  }, Platform.OS === "web" ? [isActive] : undefined);
+
+   return (
+     <Animated.View style={[style, horizontal && styles.horizontal]}>
+diff --git a/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx b/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx
+index e4e861a..a8a5102 100644
+--- a/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx
++++ b/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx
+@@ -3,6 +3,7 @@ import {
+   findNodeHandle,
+   LayoutChangeEvent,
+   MeasureLayoutOnSuccessCallback,
++  Platform,
+   StyleProp,
+   ViewStyle,
+ } from "react-native";
+@@ -67,7 +68,7 @@ function CellRendererComponent<T>(props: Props<T>) {
+     return {
+       transform: [horizontalAnim.value ? { translateX: t } : { translateY: t }],
+     };
+-  }, [translate, activeKey]);
++  }, Platform.OS === "web" ? [translate, activeKey] : undefined);
+
+   const updateCellMeasurements = useStableCallback(() => {
+     const onSuccess: MeasureLayoutOnSuccessCallback = (x, y, w, h) => {
 diff --git a/node_modules/react-native-draggable-flatlist/src/components/DraggableFlatList.tsx b/node_modules/react-native-draggable-flatlist/src/components/DraggableFlatList.tsx
-index 7c88afc..eddad74 100644
+index 7c88afc..e5eeead 100644
 --- a/node_modules/react-native-draggable-flatlist/src/components/DraggableFlatList.tsx
 +++ b/node_modules/react-native-draggable-flatlist/src/components/DraggableFlatList.tsx
 @@ -10,7 +10,7 @@ import {
@@ -20,23 +79,66 @@ index 7c88afc..eddad74 100644
        reset();
      });
    }
-@@ -245,6 +245,6 @@ function DraggableFlatListInner<T>(props: DraggableFlatListProps<T>) {
-           });
+@@ -255,7 +255,7 @@ function DraggableFlatListInner<T>(props: DraggableFlatListProps<T>) {
          }
        }
      },
 -    [isTouchActiveNative, onDragEnd, onRelease]
 +    Platform.OS === "web" ? [isTouchActiveNative, onDragEnd, onRelease] : undefined
    );
-@@ -264,5 +264,5 @@ function DraggableFlatListInner<T>(props: DraggableFlatListProps<T>) {
+
+   useAnimatedReaction(
+@@ -267,7 +267,7 @@ function DraggableFlatListInner<T>(props: DraggableFlatListProps<T>) {
          runOnJS(onPlaceholderIndexChange)(cur);
        }
      },
 -    [spacerIndexAnim]
 +    Platform.OS === "web" ? [spacerIndexAnim] : undefined
    );
+
+   const gestureDisabled = useSharedValue(false);
+diff --git a/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx b/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx
+index 1559352..a6de1f3 100644
+--- a/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx
++++ b/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx
+@@ -1,5 +1,5 @@
+ import React, { useRef, useState } from "react";
+-import { findNodeHandle, LogBox } from "react-native";
++import { findNodeHandle, LogBox, Platform } from "react-native";
+ import Animated, {
+   useDerivedValue,
+   useSharedValue,
+@@ -40,7 +40,7 @@ function NestableDraggableFlatListInner<T>(
+
+   const hoverOffset = useDerivedValue(() => {
+     return listHoverOffset.value + listVerticalOffset.value;
+-  }, [listHoverOffset]);
++  }, Platform.OS === "web" ? [listHoverOffset] : undefined);
+
+   useNestedAutoScroll({
+     ...animVals,
+diff --git a/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx b/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx
+index 5e6319f..227243b 100644
+--- a/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx
++++ b/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx
+@@ -1,5 +1,5 @@
+ import React, { useMemo, useState } from "react";
+-import { StyleSheet } from "react-native";
++import { Platform, StyleSheet } from "react-native";
+ import Animated, {
+   runOnJS,
+   useAnimatedReaction,
+@@ -57,7 +57,7 @@ function PlaceholderItem<T>({ renderPlaceholder }: Props<T>) {
+         ],
+       };
+
+-  }, [spacerIndexAnim, placeholderOffset, horizontalAnim, scrollOffset, size]);
++  }, Platform.OS === "web" ? [spacerIndexAnim, placeholderOffset, horizontalAnim, scrollOffset, size] : undefined);
+
+   const extraStyle = useMemo(() => {
+     return horizontal ? { width: size } : { height: size };
 diff --git a/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx b/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx
-index 1111111..2222222 100644
+index c62360d..5f02afb 100644
 --- a/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx
 +++ b/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx
 @@ -1,4 +1,5 @@
@@ -45,14 +147,74 @@ index 1111111..2222222 100644
  import {
    useAnimatedReaction,
    useDerivedValue,
-@@ -80,5 +81,5 @@ function useSetupAnimatedValues() {
+@@ -80,14 +81,14 @@ function useSetupAnimatedValues<T>() {
          outerScrollInit.value = outerScrollOffset.value;
        }
      },
 -    [outerScrollOffset]
 +    Platform.OS === "web" ? [outerScrollOffset] : undefined
    );
+
+   const placeholderOffset = useSharedValue(0);
+
+   const isDraggingCell = useDerivedValue(() => {
+     return isTouchActiveNative.value && activeIndexAnim.value >= 0;
+-  }, []);
++  }, Platform.OS === "web" ? [] : undefined);
+
+   const autoScrollDistance = useDerivedValue(() => {
+     if (!isDraggingCell.value) return 0;
+@@ -96,14 +97,14 @@ function useSetupAnimatedValues<T>() {
+     const outerScrollDiff = outerScrollOffset.value - outerScrollInit.value;
+     const scrollDiff = innerScrollDiff + outerScrollDiff;
+     return scrollDiff;
+-  }, []);
++  }, Platform.OS === "web" ? [] : undefined);
+
+   const touchPositionDiff = useDerivedValue(() => {
+     const extraTranslate = isTouchActiveNative.value
+       ? autoScrollDistance.value
+       : 0;
+     return touchTranslate.value + extraTranslate;
+-  }, []);
++  }, Platform.OS === "web" ? [] : undefined);
+
+   const touchPositionDiffConstrained = useDerivedValue(() => {
+     const containerMinusActiveCell =
+@@ -131,7 +132,7 @@ function useSetupAnimatedValues<T>() {
+       Math.max(constrainedBase, maxTranslateNegative),
+       maxTranslatePositive
+     );
+-  }, []);
++  }, Platform.OS === "web" ? [] : undefined);
+
+   const dragItemOverflow = props.dragItemOverflow;
+   const hoverAnim = useDerivedValue(() => {
+@@ -139,11 +140,11 @@ function useSetupAnimatedValues<T>() {
+     return dragItemOverflow
+       ? touchPositionDiff.value
+       : touchPositionDiffConstrained.value;
+-  }, []);
++  }, Platform.OS === "web" ? [] : undefined);
+
+   const hoverOffset = useDerivedValue(() => {
+     return hoverAnim.value + activeCellOffset.value;
+-  }, [hoverAnim, activeCellOffset]);
++  }, Platform.OS === "web" ? [hoverAnim, activeCellOffset] : undefined);
+
+   useDerivedValue(() => {
+     // Reset spacer index when we stop hovering
+@@ -151,7 +152,7 @@ function useSetupAnimatedValues<T>() {
+     if (!isHovering && spacerIndexAnim.value >= 0) {
+       spacerIndexAnim.value = -1;
+     }
+-  }, []);
++  }, Platform.OS === "web" ? [] : undefined);
+
+   // Note: this could use a refactor as it combines touch state + cell animation
+   const resetTouchedCell = useCallback(() => {
 diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useAutoScroll.tsx b/node_modules/react-native-draggable-flatlist/src/hooks/useAutoScroll.tsx
+index d3add83..dd39675 100644
 --- a/node_modules/react-native-draggable-flatlist/src/hooks/useAutoScroll.tsx
 +++ b/node_modules/react-native-draggable-flatlist/src/hooks/useAutoScroll.tsx
 @@ -1,3 +1,4 @@
@@ -60,34 +222,92 @@ diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useAutoScrol
  import {
    runOnJS,
    useAnimatedReaction,
-@@ -30,1 +31,1 @@
+@@ -28,27 +29,27 @@ export function useAutoScroll() {
+
+   const hoverScreenOffset = useDerivedValue(() => {
+     return hoverOffset.value - scrollOffset.value;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -34,1 +35,1 @@
+
+   const isScrolledUp = useDerivedValue(() => {
+     return scrollOffset.value - SCROLL_POSITION_TOLERANCE <= 0;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -41,1 +42,1 @@
+
+   const isScrolledDown = useDerivedValue(() => {
+     return (
+       scrollOffset.value + containerSize.value + SCROLL_POSITION_TOLERANCE >=
+       scrollViewSize.value
+     );
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -45,1 +46,1 @@
+
+   const distToTopEdge = useDerivedValue(() => {
+     return Math.max(0, hoverScreenOffset.value);
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -49,1 +50,1 @@
+
+   const distToBottomEdge = useDerivedValue(() => {
+     const hoverPlusActiveCell = hoverScreenOffset.value + activeCellSize.value;
+     return Math.max(0, containerSize.value - hoverPlusActiveCell);
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -57,1 +58,1 @@
+
+   const isAtTopEdge = useDerivedValue(() => {
+     return distToTopEdge.value <= autoscrollThreshold;
+@@ -56,12 +57,12 @@ export function useAutoScroll() {
+
+   const isAtBottomEdge = useDerivedValue(() => {
+     return distToBottomEdge.value <= autoscrollThreshold;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -62,1 +63,1 @@
+
+   const scrollTarget = useSharedValue(0);
+   const dragIsActive = useDerivedValue(() => {
+     return activeIndexAnim.value >= 0;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -86,1 +87,1 @@
+
+   useAnimatedReaction(
+     () => {
+@@ -86,7 +87,7 @@ export function useAutoScroll() {
+     const cellIsActive = activeIndexAnim.value >= 0;
+
+     return hasScrolledToTarget && isAtEdge && !isEdgeDisabled && cellIsActive;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -113,1 +114,1 @@
+
+   function scrollToInternal(offset: number) {
+     if (flatlistRef && "current" in flatlistRef) {
+@@ -113,7 +114,7 @@ export function useAutoScroll() {
+     // Reanimated scrollTo is crashing on android. use 'regular' scrollTo until figured out.
+     // scrollTo(scrollViewRef, targetX, targetY, true);
+     runOnJS(scrollToInternal)(targetOffset);
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
+
+   return null;
+ }
+diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx b/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx
+index efea240..0c154f5 100644
+--- a/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx
++++ b/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx
+@@ -1,3 +1,4 @@
++import { Platform } from "react-native";
+ import Animated, { useDerivedValue, withSpring } from "react-native-reanimated";
+ import { useAnimatedValues } from "../context/animatedValueContext";
+ import { useDraggableFlatListContext } from "../context/draggableFlatListContext";
+@@ -102,7 +103,7 @@ export function useCellTranslate({ cellIndex, cellSize, cellOffset }: Params) {
+       : 0;
+
+     return withSpring(translationAmt, animationConfigRef.value);
+-  }, [activeKey, cellIndex]);
++  }, Platform.OS === "web" ? [activeKey, cellIndex] : undefined);
+
+   return translate;
+ }
 diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useNestedAutoScroll.tsx b/node_modules/react-native-draggable-flatlist/src/hooks/useNestedAutoScroll.tsx
+index ee098ec..da520df 100644
 --- a/node_modules/react-native-draggable-flatlist/src/hooks/useNestedAutoScroll.tsx
 +++ b/node_modules/react-native-draggable-flatlist/src/hooks/useNestedAutoScroll.tsx
 @@ -1,3 +1,4 @@
@@ -95,112 +315,77 @@ diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useNestedAut
  import Animated, {
    runOnJS,
    useAnimatedReaction,
-@@ -47,1 +48,1 @@
+@@ -44,31 +45,31 @@ export function useNestedAutoScroll(params: {
+
+   const hoverScreenOffset = useDerivedValue(() => {
+     return hoverOffset.value - outerScrollOffset.value;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -51,1 +52,1 @@
+
+   const isScrolledUp = useDerivedValue(() => {
+     return outerScrollOffset.value - SCROLL_POSITION_TOLERANCE <= 0;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -58,1 +59,1 @@
+
+   const isScrolledDown = useDerivedValue(() => {
+     return (
+       outerScrollOffset.value + containerSize.value + SCROLL_POSITION_TOLERANCE >=
+       scrollViewSize.value
+     );
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -62,1 +63,1 @@
+
+   const distToTopEdge = useDerivedValue(() => {
+     return Math.max(0, hoverScreenOffset.value);
 -  }, [hoverScreenOffset]);
 +  }, Platform.OS === "web" ? [hoverScreenOffset] : undefined);
-@@ -67,1 +68,1 @@
+
+   const distToBottomEdge = useDerivedValue(() => {
+     const dist = containerSize.value - (hoverScreenOffset.value + activeCellSize.value)
+     return Math.max(0, dist);
 -  }, [hoverScreenOffset, activeCellSize, containerSize]);
 +  }, Platform.OS === "web" ? [hoverScreenOffset, activeCellSize, containerSize] : undefined);
-@@ -71,1 +72,1 @@
+
+   const isAtTopEdge = useDerivedValue(() => {
+     return distToTopEdge.value <= autoscrollThreshold;
 -  }, []);
 +  }, Platform.OS === "web" ? [] : undefined);
-@@ -88,1 +89,1 @@
+
+   const isAtBottomEdge = useDerivedValue(() => {
+     return distToBottomEdge.value <= autoscrollThreshold;
+@@ -85,7 +86,7 @@ export function useNestedAutoScroll(params: {
+         scrollTarget.value = outerScrollOffset.value;
+       }
+     },
 -    [activeCellSize]
 +    Platform.OS === "web" ? [activeCellSize] : undefined
-@@ -125,1 +126,1 @@
+   );
+
+   function scrollToInternal(y: number) {
+@@ -122,7 +123,7 @@ export function useNestedAutoScroll(params: {
+       // scrollTo(scrollViewRef, 0, scrollTarget.value, true)
+       runOnJS(scrollToInternal)(targetOffset);
+     }
 -  }, [autoscrollSpeed, autoscrollThreshold, isDraggingCell]);
 +  }, Platform.OS === "web" ? [autoscrollSpeed, autoscrollThreshold, isDraggingCell] : undefined);
-diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx b/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx
---- a/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx
-+++ b/node_modules/react-native-draggable-flatlist/src/hooks/useCellTranslate.tsx
-@@ -1,1 +1,2 @@
-+import { Platform } from "react-native";
- import Animated, { useDerivedValue, withSpring } from "react-native-reanimated";
-@@ -105,1 +106,1 @@
--  }, [activeKey, cellIndex]);
-+  }, Platform.OS === "web" ? [activeKey, cellIndex] : undefined);
+
+   return null;
+ }
 diff --git a/node_modules/react-native-draggable-flatlist/src/hooks/useOnCellActiveAnimation.ts b/node_modules/react-native-draggable-flatlist/src/hooks/useOnCellActiveAnimation.ts
+index e4cb304..f7f02eb 100644
 --- a/node_modules/react-native-draggable-flatlist/src/hooks/useOnCellActiveAnimation.ts
 +++ b/node_modules/react-native-draggable-flatlist/src/hooks/useOnCellActiveAnimation.ts
-@@ -1,1 +1,2 @@
+@@ -1,3 +1,4 @@
 +import { Platform } from "react-native";
  import { useEffect } from "react";
-@@ -35,1 +36,1 @@
+ import Animated, {
+   useDerivedValue,
+@@ -32,7 +33,7 @@ export function useOnCellActiveAnimation(
+       ...DEFAULT_ANIMATION_CONFIG,
+       ...animationConfigRef.value,
+     } as WithSpringConfig);
 -  }, [isActive]);
 +  }, Platform.OS === "web" ? [isActive] : undefined);
-diff --git a/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx b/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx
---- a/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx
-+++ b/node_modules/react-native-draggable-flatlist/src/components/NestableDraggableFlatList.tsx
-@@ -2,1 +2,1 @@
--import { findNodeHandle, LogBox } from "react-native";
-+import { findNodeHandle, LogBox, Platform } from "react-native";
-@@ -43,1 +43,1 @@
--  }, [listHoverOffset]);
-+  }, Platform.OS === "web" ? [listHoverOffset] : undefined);
-diff --git a/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx b/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx
---- a/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx
-+++ b/node_modules/react-native-draggable-flatlist/src/components/CellDecorators.tsx
-@@ -2,1 +2,1 @@
--import { StyleSheet } from "react-native";
-+import { Platform, StyleSheet } from "react-native";
-@@ -28,1 +28,1 @@
--  }, [isActive]);
-+  }, Platform.OS === "web" ? [isActive] : undefined);
-@@ -63,1 +63,1 @@
--  }, [isActive, onActiveAnim]);
-+  }, Platform.OS === "web" ? [isActive, onActiveAnim] : undefined);
-@@ -88,1 +88,1 @@
--  }, [isActive]);
-+  }, Platform.OS === "web" ? [isActive] : undefined);
-diff --git a/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx b/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx
---- a/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx
-+++ b/node_modules/react-native-draggable-flatlist/src/components/CellRendererComponent.tsx
-@@ -4,2 +4,3 @@
-   MeasureLayoutOnSuccessCallback,
-+  Platform,
-   StyleProp,
-@@ -70,1 +71,1 @@
--  }, [translate, activeKey]);
-+  }, Platform.OS === "web" ? [translate, activeKey] : undefined);
-diff --git a/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx b/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx
---- a/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx
-+++ b/node_modules/react-native-draggable-flatlist/src/components/PlaceholderItem.tsx
-@@ -2,1 +2,1 @@
--import { StyleSheet } from "react-native";
-+import { Platform, StyleSheet } from "react-native";
-@@ -60,1 +60,1 @@
--  }, [spacerIndexAnim, placeholderOffset, horizontalAnim, scrollOffset, size]);
-+  }, Platform.OS === "web" ? [spacerIndexAnim, placeholderOffset, horizontalAnim, scrollOffset, size] : undefined);
-diff --git a/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx b/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx
---- a/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx
-+++ b/node_modules/react-native-draggable-flatlist/src/context/animatedValueContext.tsx
-@@ -91,1 +91,1 @@ function useSetupAnimatedValues() {
--    }, []);
-+    }, Platform.OS === "web" ? [] : undefined);
-@@ -100,1 +100,1 @@ function useSetupAnimatedValues() {
--    }, []);
-+    }, Platform.OS === "web" ? [] : undefined);
-@@ -107,1 +107,1 @@ function useSetupAnimatedValues() {
--    }, []);
-+    }, Platform.OS === "web" ? [] : undefined);
-@@ -135,1 +135,1 @@ function useSetupAnimatedValues() {
--    }, []);
-+    }, Platform.OS === "web" ? [] : undefined);
-@@ -143,1 +143,1 @@ function useSetupAnimatedValues() {
--    }, []);
-+    }, Platform.OS === "web" ? [] : undefined);
-@@ -147,1 +147,1 @@ function useSetupAnimatedValues() {
--  }, [hoverAnim, activeCellOffset]);
-+  }, Platform.OS === "web" ? [hoverAnim, activeCellOffset] : undefined);
-@@ -155,1 +155,1 @@ function useSetupAnimatedValues() {
--    }, []);
-+    }, Platform.OS === "web" ? [] : undefined);
+
+   return {
+     isActive,
